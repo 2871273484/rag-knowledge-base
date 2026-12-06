@@ -8,8 +8,19 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "cos-python-sdk-v5>=1.9.46",
+    "docling>=2.156.0",
     "fastapi>=0.165.2",
+    "langchain>=1.5.2",
+    "langchain-core>=1.9.1",
+    "langchain-openai>=1.8.7",
+    "langchain-text-splitters>=1.2.0",
+    "pgvector>=0.5.1",
     "pydantic-settings>=2.16.4",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn[standard]>=0.55.0",
 ]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
