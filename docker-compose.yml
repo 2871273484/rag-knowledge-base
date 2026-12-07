@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    # 训练营预打包镜像：PostgreSQL 16 + pgvector + zhparser，免本地编译
+    # 本地构建可用: docker compose build --build-arg ... 或改回 postgres.Dockerfile
+    image: leikooo/postgres-pgvector-zhparser:pg16
     container_name: rag-kb-postgres
     restart: unless-stopped
     environment:
