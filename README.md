@@ -1,151 +1,171 @@
 # rag-knowledge-base
 
-基于 FastAPI + React 的 RAG 知识库脚手架。当前阶段已打通本地开发链路：PostgreSQL（pgvector）、后端健康检查、腾讯云 COS 连通性探测，以及前端状态看板。
+企业级 RAG 知识库：文档上传解析 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 流式问答 → 答案校验。  
+前端 React，后端 FastAPI，数据库 PostgreSQL 16（pgvector + zhparser）。
 
 ## 技术栈
 
 | 层级 | 技术 |
 | --- | --- |
-| 前端 | React 19、TypeScript、Vite 8、Ant Design 6、TanStack Query、Zustand、React Router |
-| 后端 | FastAPI、Uvicorn、Pydantic Settings、SQLAlchemy 2（asyncio）、Alembic |
-| 数据库 | PostgreSQL 16 + pgvector（Docker Compose） |
-| 对象存储 | 腾讯云 COS（`cos-python-sdk-v5`） |
+| 前端 | React 19、TypeScript、Vite 8、Ant Design 6、TanStack Query、React Router |
+| 后端 | FastAPI、Uvicorn、SQLAlchemy 2（asyncio）、Alembic、LangGraph、LangChain |
+| 数据库 | PostgreSQL 16 + pgvector + zhparser（Docker Compose） |
+| 对象存储 | 腾讯云 COS |
+| Embedding / Rerank | 阿里云 DashScope（`text-embedding-v3` / `qwen3-rerank`） |
+| Chat | DeepSeek OpenAI 兼容接口（可改） |
 | 包管理 | 后端 `uv`，前端 `npm` |
-| API 客户端生成 | `@hey-api/openapi-ts`（从 `/openapi.json` 生成） |
+| API 客户端 | `@hey-api/openapi-ts`（从 `/openapi.json` 生成） |
+
+## 能力概览
+
+- **文档管理**：上传（Markdown / PDF / DOCX 等）、解析切分、Embedding 入库、详情与分块浏览、删除/重试
+- **知识问答**：SSE 流式回答、引用角标跳转、会话侧栏（新建 / 切换 / 删除）
+- **Query 路由**：original / rewrite / HyDE / multi_query
+- **混合检索**：向量（pgvector）+ 中文全文（zhparser）→ RRF 融合
+- **Agentic RAG**：检索不足时由 LLM planner 决定改写 / 换策略 / 拒答
+- **Rerank**：DashScope `qwen3-rerank` 精排
+- **答案校验**：生成后校验引用支撑；失败则替换为统一拒答文案
+
+### 问答主链路（简化）
+
+```text
+normalize_query → route_query → plan_retrieval ⇄ retrieve → observe_context
+                         ↓（退出循环）
+                      rerank → judge_context → (生成 / refuse)
+                         ↓
+                   stream tokens → verify_answer → SSE 结束
+```
 
 ## 仓库结构
 
 ```text
 rag-knowledge-base/
-├── .env.example              # 环境变量模板（可提交）
-├── .env                      # 本地密钥（勿提交）
-├── docker-compose.yml        # PostgreSQL + pgvector
+├── .env.example
+├── docker-compose.yml          # leikooo/postgres-pgvector-zhparser:pg16
+├── postgres.Dockerfile         # 可选：本地编译 zhparser
 ├── backend/
-│   ├── alembic/              # 异步迁移入口
-│   ├── alembic.ini
-│   ├── pyproject.toml
-│   ├── main.py               # 兼容入口，转发到 app.main
-│   └── app/
-│       ├── main.py           # FastAPI 应用入口
-│       ├── api/
-│       │   ├── deps.py       # 依赖注入（DbSession）
-│       │   ├── error_handlers.py
-│       │   └── routes/
-│       │       └── health.py # /api/health*
-│       ├── core/
-│       │   ├── config.py     # 读取项目根目录 .env
-│       │   ├── exceptions.py
-│       │   └── logging.py
-│       ├── db/
-│       │   ├── base.py       # Declarative Base
-│       │   └── session.py    # AsyncEngine / AsyncSession
-│       └── storage/
-│           └── cos_client.py # COS 封装与 ping
+│   ├── alembic/versions/       # 文档表 / 会话表 / 混合检索迁移
+│   ├── app/
+│   │   ├── api/routes/         # health / documents / chat
+│   │   ├── ingestion/          # 解析、切分、embedding
+│   │   ├── retrieval/          # vector / keyword / hybrid
+│   │   ├── llm/                # chat、rewriter、planner、reranker、verifier
+│   │   ├── workflows/          # LangGraph 节点与图
+│   │   ├── services/           # document / chat
+│   │   ├── db/                 # models、repositories、session
+│   │   └── storage/            # COS
+│   └── pyproject.toml
 └── frontend/
-    ├── openapi-ts.config.ts  # OpenAPI 客户端生成配置
-    ├── vite.config.ts        # 开发代理 /api -> :8000
-    └── src/
-        ├── api/client.ts     # 客户端拦截器
-        ├── client/           # openapi-ts 生成代码
-        ├── layouts/          # 基础布局
-        ├── pages/HomePage.tsx
-        ├── routes/
-        └── stores/
+    ├── src/
+    │   ├── pages/              # Home / Documents / Chat
+    │   ├── components/         # CitationList、AgentSteps、QueryRoute、Sidebar
+    │   ├── api/                # SSE chatStream、queryKeys
+    │   └── client/             # openapi-ts 生成代码
+    └── vite.config.ts          # /api → :8000
 ```
-
-## 功能现状
-
-已实现：
-
-- 后端存活探针：`GET /api/health`
-- 数据库连通性：`GET /api/health/db`
-- COS 连通性：`GET /api/health/cos`（未配置时返回 `not_configured`）
-- 前端首页三张健康状态卡片
-- Vite 将 `/api` 代理到后端 `8000`
-- Alembic 异步迁移骨架（`env.py` 已接入 `settings.database_url` 与 `Base.metadata`）
-
-规划中（前端菜单已占位，暂不可点）：
-
-- 文档管理
-- 知识问答
 
 ## 环境要求
 
 - Windows / macOS / Linux
 - Python **≥ 3.14**（见 `backend/pyproject.toml`）
-- Node.js（建议 20+）与 npm
+- Node.js 20+ 与 npm
 - [uv](https://docs.astral.sh/uv/)
-- Docker Desktop（用于 PostgreSQL）
-  - Windows 需启用虚拟机平台 / WSL2，并确保 Docker Engine 已 Running
+- Docker Desktop（PostgreSQL）
 
 ## 快速开始
 
-### 1. 克隆并配置环境变量
+### 1. 配置环境变量
 
 ```bash
 cd rag-knowledge-base
 cp .env.example .env
 ```
 
-按需编辑 `.env`：
+至少填写：
 
 | 变量 | 说明 |
 | --- | --- |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` / `POSTGRES_PORT` | 与 `docker-compose.yml` 共用 |
-| `DATABASE_URL` | 后端连接串，必须使用 `postgresql+asyncpg://...` |
-| `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_REGION` / `COS_BUCKET` | 腾讯云 COS；可不填，健康检查会显示「未配置」 |
+| `DATABASE_URL` | `postgresql+asyncpg://rag:rag@localhost:5432/rag_kb` |
+| `COS_*` | 腾讯云 COS（文档落对象存储） |
+| `EMBEDDING_API_KEY` | DashScope API Key（embedding；也可给 rerank 复用） |
+| `CHAT_API_KEY` | Chat 模型 Key（默认 DeepSeek） |
+| `RERANK_API_KEY` | 可选；留空则优先用 `EMBEDDING_API_KEY`，再回落 `CHAT_API_KEY` |
 | `CORS_ORIGINS` | 默认 `http://localhost:5173` |
-| `APP_NAME` / `LOG_LEVEL` | 应用名与日志级别 |
 
-> `.env` 已在 `.gitignore` 中忽略，请勿提交密钥。
+其它常用开关见下方「配置说明」。`.env` 已 gitignore，勿提交密钥。
 
 ### 2. 启动 PostgreSQL
 
 ```bash
 docker compose up -d
 docker compose ps
+docker compose exec postgres pg_isready -U rag -d rag_kb
 ```
 
-容器名：`rag-kb-postgres`，默认映射 `5432`。
+默认镜像：`leikooo/postgres-pgvector-zhparser:pg16`（预装 **pgvector + zhparser**，免本地编译）。
 
-国内若拉取 `pgvector/pgvector:pg16` 很慢或失败，可为 Docker 配置 registry mirrors（例如 DaoCloud / 1ms / 1Panel），然后重启 Docker Desktop 再执行 `docker compose up -d`。
+国内拉镜像慢时，可为 Docker 配置 registry mirrors（如 `docker.1panel.live` / `docker.1ms.run`），或：
 
-### 3. 启动后端
+```bash
+docker pull docker.1panel.live/leikooo/postgres-pgvector-zhparser:pg16
+docker tag docker.1panel.live/leikooo/postgres-pgvector-zhparser:pg16 leikooo/postgres-pgvector-zhparser:pg16
+```
+
+需要本地构建时，可用仓库内 `postgres.Dockerfile`，并在 `docker-compose.yml` 改回 `build`。
+
+### 3. 数据库迁移
 
 ```bash
 cd backend
 uv sync
+uv run alembic upgrade head
+uv run alembic current
+```
+
+迁移会启用 `vector` / `zhparser`，并创建文档、分块、会话、引用、混合检索相关表与索引。
+
+### 4. 启动后端
+
+```bash
+cd backend
 uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-验证：
-
-- 文档：http://127.0.0.1:8000/docs
+- 文档：http://127.0.0.1:8000/docs （Swagger 走 BootCDN）
 - OpenAPI：http://127.0.0.1:8000/openapi.json
-- 健康检查：http://127.0.0.1:8000/api/health
-
-说明：默认 jsDelivr CDN 在国内常导致 `/docs` 白屏，项目已改为 BootCDN 加载 Swagger UI。
-
-### 4. 生成前端 API 客户端
-
-后端必须先启动，再执行：
-
-```bash
-cd frontend
-npm install
-npm run gen:api
-```
-
-会读取 `http://localhost:8000/openapi.json`，生成到 `frontend/src/client/`。
+- 健康：http://127.0.0.1:8000/api/health
 
 ### 5. 启动前端
 
 ```bash
 cd frontend
+npm install
+# 后端需已启动
+npm run gen:api
 npm run dev
 ```
 
-打开 http://localhost:5173/ 。首页三个卡片都显示「正常」，说明前后端、数据库、COS 链路已通。
+打开 http://localhost:5173/
+
+- `/` 健康看板  
+- `/documents` 文档管理  
+- `/chat` 知识问答（左侧会话列表 + SSE 流式回答）
+
+## 配置说明
+
+`backend/app/core/config.py` 从**仓库根目录** `.env` 读取（不是 `backend/.env`）。
+
+| 类别 | 变量 | 默认 / 说明 |
+| --- | --- | --- |
+| Embedding | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `text-embedding-v3` / `1024`（改维度需重建表） |
+| 切分 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `600` / `60` |
+| Chat | `CHAT_BASE_URL` / `CHAT_MODEL` | DeepSeek 兼容接口 |
+| 检索 | `RETRIEVAL_TOP_K` / `RETRIEVAL_MIN_SCORE` | `5` / `0.6` |
+| Query 路由 | `QUERY_ROUTE_ENABLED` / `MULTI_QUERY_COUNT` | `true` / `3` |
+| 混合召回 | `RETRIEVAL_RECALL_TOP_K` / `RRF_K` | `20` / `60`（代码默认） |
+| Agent | `AGENT_LOOP_ENABLED` / `AGENT_MAX_ROUNDS` | `true` / `3`（代码默认，可按需写入 `.env`） |
+| Rerank | `RERANK_ENABLED` / `RERANK_MIN_SCORE` | `true` / `0.3` |
+| 校验 | `VERIFY_ANSWER_ENABLED` | `true` |
 
 ## 常用命令
 
@@ -153,26 +173,19 @@ npm run dev
 
 ```bash
 cd backend
-
-# 安装依赖
 uv sync
-
-# 开发启动
 uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
-# Alembic（在 backend 目录执行）
-uv run alembic revision --autogenerate -m "init"
 uv run alembic upgrade head
 uv run alembic current
+uv run alembic revision --autogenerate -m "desc"
 ```
 
 ### 前端
 
 ```bash
 cd frontend
-
 npm install
-npm run gen:api   # 后端需在 8000 端口可用
+npm run gen:api
 npm run dev
 npm run build
 npm run lint
@@ -188,67 +201,55 @@ docker compose down
 
 ## API 一览
 
-| 方法 | 路径 | 说明 | 典型响应 |
-| --- | --- | --- | --- |
-| `GET` | `/api/health` | 后端存活 | `{ "status": "ok" }` |
-| `GET` | `/api/health/db` | 执行 `SELECT 1` | `ok` / `error` |
-| `GET` | `/api/health/cos` | `head_bucket` | `ok` / `error` / `not_configured` |
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/health` | 后端存活 |
+| `GET` | `/api/health/db` | 数据库 `SELECT 1` |
+| `GET` | `/api/health/cos` | COS `head_bucket` |
+| `GET/POST` | `/api/documents` | 文档列表 / 上传 |
+| `GET/DELETE` | `/api/documents/{id}` | 文档详情 / 删除 |
+| `POST` | `/api/documents/{id}/retry` | 失败重试入库 |
+| `GET` | `/api/documents/{id}/chunks` | 分块列表 |
+| `GET/POST` | `/api/conversations` | 会话列表 / 创建 |
+| `GET/DELETE` | `/api/conversations/{id}` | 会话详情（含消息）/ 删除 |
+| `POST` | `/api/conversations/{id}/chat` | **SSE** 流式问答 |
 
-统一业务错误形态（见 `app/api/error_handlers.py`）：
+### SSE 事件（chat）
+
+大致顺序：
+
+`message_start` → `query_route` → `agent_steps` → `citations` → `token`… → `verify_result`（可选）→ `message_end`  
+出错时发送 `error`。
+
+前端用 `@microsoft/fetch-event-source` 消费（见 `frontend/src/api/chatStream.ts`）。
+
+统一业务错误：
 
 ```json
 { "code": "internal_error", "message": "服务内部错误" }
 ```
 
-## 配置与关键实现说明
-
-### 配置加载
-
-`backend/app/core/config.py` 从**仓库根目录** `.env` 读取配置（不是 `backend/.env`），通过 `settings` 单例暴露给全项目。
-
-### 数据库
-
-- `create_async_engine(settings.database_url)` + `async_sessionmaker`
-- FastAPI 依赖：`DbSession = Annotated[AsyncSession, Depends(get_session)]`
-- ORM 基类：`app.db.base.Base`
-
-### COS
-
-- 未配置凭据时，`/api/health/cos` 返回 `not_configured`，不抛错
-- 已配置时通过 `head_bucket` 探测桶可达性
-
-### 前端代理
-
-`vite.config.ts`：
-
-```ts
-proxy: {
-  '/api': {
-    target: 'http://localhost:8000',
-    changeOrigin: true,
-  },
-}
-```
-
-因此浏览器请求同源 `/api/...`，由 Vite 转发到后端。
-
 ## 本地排障
 
 | 现象 | 可能原因 | 处理 |
 | --- | --- | --- |
-| `docker compose up -d` 无输出 / 卡住 | Docker Engine 未就绪，或 WSL/虚拟机平台未启用 | 确认 Desktop 左下角 Engine running；Windows 启用虚拟机平台后重启 |
-| 镜像拉取超时 | 无法直连 Docker Hub | 配置 Docker registry-mirrors 后重试 |
-| `Could not import module "app.main"` | 启动模块路径不对 | 使用 `app.main:app`，在 `backend` 目录执行 |
-| `/docs` 白屏 | Swagger CDN 不可达 | 项目已切 BootCDN；强制刷新；或直接看 `/openapi.json` |
-| `npm run gen:api` 失败 | 后端未启动或 OpenAPI 不可达 | 先保证 `http://127.0.0.1:8000/openapi.json` 返回 200 |
-| `.env` 出现在 Git Changes | 文件曾被 `git add`，ignore 拦不住已跟踪文件 | `git rm --cached -f .env`，本地文件保留 |
+| 拉镜像慢 / 超时 | Docker Hub 不稳定 | 配 registry-mirrors，或用 `docker.1panel.live/...` 拉取后 tag |
+| `CREATE EXTENSION zhparser` 失败 | 镜像无 zhparser | 确认使用 `leikooo/postgres-pgvector-zhparser:pg16` |
+| 问答只有用户消息、无回复 | 后端流式中途异常 | 看 uvicorn 日志；常见为缺 import / rerank key / LLM 超时 |
+| Rerank 报错后仍能答 | 设计为降级不重排 | 检查 `RERANK_API_KEY` / `EMBEDDING_API_KEY` 是否为 DashScope Key |
+| Verify 偶发不过 | 模型编造了片段外内容 | 属预期；失败会替换为拒答文案 |
+| 提示「故意答错」仍答对 | System prompt 禁止编造，优先于用户括号指令 | 属预期；要测 Verify 失败需换弱约束或注入错误答案 |
+| `/docs` 白屏 | CDN 问题 | 项目已用 BootCDN；硬刷新或直接看 `/openapi.json` |
+| `npm run gen:api` 失败 | 后端未开 | 先保证 `http://127.0.0.1:8000/openapi.json` 200 |
+| `Could not import module "app.main"` | 启动路径不对 | 在 `backend` 下：`uv run uvicorn app.main:app ...` |
 
 ## 开发约定
 
 1. 密钥只放根目录 `.env`，提交用 `.env.example`。
-2. 后端改动 OpenAPI 后，记得重新 `npm run gen:api`。
-3. 新增 ORM 模型应继承 `app.db.base.Base`，并用 Alembic 生成迁移。
-4. 业务异常统一走 `AppException`，由全局处理器转成 JSON。
+2. 后端改动 OpenAPI 后执行 `npm run gen:api`。
+3. 新增 ORM 模型继承 `app.db.base.Base`，用 Alembic 迁移。
+4. 业务异常走 `AppException`，由全局处理器转 JSON。
+5. Embedding 维度与迁移中的 `Vector(N)` 必须一致。
 
 ## 许可证
 
