@@ -16,7 +16,9 @@ from app.workflows.nodes import load_context, stream_generate
 from app.workflows.rag_state import RAGState
 from app.llm.answer_verifier import VerifyResult, get_answer_verifier
 from app.llm.prompts import REFUSAL_ANSWER
+from langsmith import traceable
 
+from app.core.observability import build_trace_url, get_current_trace_id
 logger = get_logger(__name__)
 
 
@@ -128,9 +130,10 @@ class ChatService:
         messages = await repo.list_messages(conversation_id)
         return conversation, messages
 
+    @traceable(name="ChatService.stream_answer", run_type="chain")
     async def stream_answer(
-            self, conversation_id: UUID, question: str
-    ):
+        self, conversation_id: UUID, question: str
+    ) -> AsyncIterator[dict]:
         """逐事件 yield SSE 载荷。
 
         事件协议（与前端约定）：
@@ -146,9 +149,11 @@ class ChatService:
 
         async with AsyncSessionLocal() as session:
             try:
+                trace_id = get_current_trace_id()
                 state: RAGState = {
                     "conversation_id": conversation_id,
                     "question": question,
+                    "trace_id": trace_id,
                 }
 
                 # 1. 加载上下文（仅历史消息，本轮 user 此刻尚未入库）。
@@ -164,7 +169,11 @@ class ChatService:
 
                 yield {
                     "event": "message_start",
-                    "data": {"user_message_id": str(state["user_message_id"])},
+                                        "data": {
+                        "user_message_id": str(state["user_message_id"]),
+                        "trace_id": trace_id,
+                        "trace_url": build_trace_url(trace_id),
+                    },
                 }
 
                 # 3. 把 query 路由结果推给前端调试面板（始终发送，前端按 route 选择渲染）
@@ -296,6 +305,8 @@ class ChatService:
             "refused": bool(state.get("refused")),
             "query_route": _build_query_route_payload(state),
             "agent_steps": _serialize_agent_steps(state),
+            # LangSmith trace_id 落库，刷新历史时前端仍可展示 / 跳转
+            "trace_id": state.get("trace_id"),
         }
         if verify_result is not None:
             # verify_result 复用 SSE 载荷格式，但 metadata 不需要 replacement_answer

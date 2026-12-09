@@ -22,15 +22,11 @@ from app.retrieval.vector_retriever import RetrievedChunk, VectorRetriever
 logger = get_logger(__name__)
 
 
+from langsmith import traceable
+
+
 class HybridRetriever:
-    """两路独立 session 并发召回。
-
-    刻意不接收外部 session:
-    - SQLAlchemy AsyncSession 不支持并发执行，两路 gather 共用一个 session 会
-      把底层 asyncpg 连接搞成 InFailedSQLTransactionError，污染调用方事务
-    - 检索过程纯只读，与调用方的写事务 (落库 user / assistant 消息) 天然解耦
-    """
-
+    @traceable(name="HybridRetriever.search", run_type="retriever")
     async def search(
         self,
         query: str,
@@ -38,6 +34,7 @@ class HybridRetriever:
         recall_top_k: int,
         final_top_k: int,
     ) -> list[RetrievedChunk]:
+        # ... 业务逻辑 ...
         """两路并发召回 + RRF 融合 + 取 final Top-K。
 
         任一路异常都退化为另一路结果，避免一处抖动阻断整个问答。

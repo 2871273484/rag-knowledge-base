@@ -9,10 +9,11 @@ from app.api.routes import documents, health,chat
 
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
-
+from app.core.observability import configure_observability
 
 def create_app() -> FastAPI:
     configure_logging()
+    configure_observability()
     logger = get_logger(__name__)
 
     # 关闭默认 /docs：jsDelivr CDN 在国内常打不开，导致白屏
