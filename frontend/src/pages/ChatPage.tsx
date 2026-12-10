@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAuthStore } from '@/stores/authStore'
 import {
     Alert,
     Avatar,
@@ -40,7 +41,7 @@ const { TextArea } = Input
 const { Text } = Typography
 const { Sider, Content } = Layout
 
-const STORAGE_KEY = 'rag.chat.conversation_id'
+const STORAGE_KEY_PREFIX = 'rag.chat.conversation_id'
 const REFUSAL_ANSWER = '抱歉，知识库中没有找到与该问题相关的可靠依据。'
 const CITATION_HASH_PREFIX = '#cite-'
 
@@ -82,10 +83,14 @@ function fromServerMessage(m: MessageRead): UiMessage {
 }
 
 export function ChatPage() {
+    const userId = useAuthStore((s) => s.user?.id)
+    const storageKey = `${STORAGE_KEY_PREFIX}.${userId}`
+
     const queryClient = useQueryClient()
-    const [conversationId, setConversationId] = useState<string | null>(() =>
-        localStorage.getItem(STORAGE_KEY),
-    )
+    const [conversationId, setConversationId] = useState<string | null>(() => {
+        const id = useAuthStore.getState().user?.id
+        return localStorage.getItem(`${STORAGE_KEY_PREFIX}.${id}`)
+    })
     const [draft, setDraft] = useState('')
     // 流式过程中的临时消息（只放在前端 state，结束后由历史接口回填正式 id）
     const [pendingMessages, setPendingMessages] = useState<UiMessage[]>([])
@@ -93,13 +98,22 @@ export function ChatPage() {
     const abortRef = useRef<AbortController | null>(null)
     const scrollRef = useRef<HTMLDivElement>(null)
 
+    // 切换账号后读该用户自己的 conversation_id
+    useEffect(() => {
+        if (!userId) return
+        setConversationId(localStorage.getItem(storageKey))
+        setPendingMessages([])
+        setIsStreaming(false)
+        abortRef.current?.abort()
+    }, [userId, storageKey])
+
     const createMutation = useMutation({
         mutationFn: async () => {
             const res = await createConversation({ body: { title: '新对话' } })
             return res.data!
         },
         onSuccess: async (conversation) => {
-            localStorage.setItem(STORAGE_KEY, conversation.id)
+            localStorage.setItem(storageKey, conversation.id)
             setConversationId(conversation.id)
             setPendingMessages([])
             // 失效旧的历史缓存 + 刷新侧栏列表
@@ -118,7 +132,7 @@ export function ChatPage() {
         abortRef.current?.abort()
         setPendingMessages([])
         setIsStreaming(false)
-        localStorage.setItem(STORAGE_KEY, id)
+        localStorage.setItem(storageKey, id)
         setConversationId(id)
     }
 
@@ -127,7 +141,7 @@ export function ChatPage() {
         abortRef.current?.abort()
         setPendingMessages([])
         setIsStreaming(false)
-        localStorage.removeItem(STORAGE_KEY)
+        localStorage.removeItem(storageKey)
         setConversationId(null)
         queryClient.removeQueries({ queryKey: ['conversation', deletedId] })
     }
@@ -147,7 +161,16 @@ export function ChatPage() {
             return res.data!
         },
         enabled: Boolean(conversationId),
+        retry: false,
     })
+
+    // 会话不可读（404/403/串号）时清掉本地 id，走自动新建
+    useEffect(() => {
+        if (!historyQuery.isError || !conversationId) return
+        localStorage.removeItem(storageKey)
+        setConversationId(null)
+        queryClient.removeQueries({ queryKey: ['conversation', conversationId] })
+    }, [historyQuery.isError, conversationId, storageKey, queryClient])
 
     const allMessages = useMemo<UiMessage[]>(() => {
         const history = (historyQuery.data?.messages ?? []).map(fromServerMessage)

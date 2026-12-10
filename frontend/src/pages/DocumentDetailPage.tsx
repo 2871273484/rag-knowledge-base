@@ -6,6 +6,7 @@ import {
     Card,
     Descriptions,
     Empty,
+    Form,
     List,
     Modal,
     Pagination,
@@ -32,7 +33,10 @@ import {
     getDocumentChunk,
     listDocumentChunks,
     retryDocument,
+    updateDocumentPermissionTags,
 } from '@/client/sdk.gen'
+import { PermissionTagsField } from '@/components/PermissionTagsField'
+import { useAuthStore } from '@/stores/authStore'
 import type {
     DocumentChunkDetail,
     DocumentChunkRead,
@@ -106,7 +110,10 @@ function MarkdownPreview({ url }: { url: string }) {
         let cancelled = false
         setContent(null)
         setError(null)
-        fetch(url)
+        const token = useAuthStore.getState().token
+        fetch(url, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
             .then(async (r) => {
                 if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
                 return r.text()
@@ -265,9 +272,12 @@ export function DocumentDetailPage() {
     const { id = '' } = useParams<{ id: string }>()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
+    const isAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin))
 
     const [chunkPage, setChunkPage] = useState(1)
     const [activeChunkId, setActiveChunkId] = useState<string | null>(null)
+    const [tagsModalOpen, setTagsModalOpen] = useState(false)
+    const [tagsForm] = Form.useForm<{ permission_tags: string[] }>()
 
     const docQuery = useQuery({
         queryKey: ['documents', 'detail', id],
@@ -330,6 +340,21 @@ export function DocumentDetailPage() {
         },
     })
 
+    const tagsMutation = useMutation({
+        mutationFn: async (permission_tags: string[]) => {
+            const res = await updateDocumentPermissionTags({
+                path: { document_id: id },
+                body: { permission_tags },
+            })
+            return res.data!
+        },
+        onSuccess: () => {
+            message.success('权限标签已更新')
+            queryClient.invalidateQueries({ queryKey: ['documents'] })
+            setTagsModalOpen(false)
+        },
+    })
+
     const previewUrl = useMemo(() => buildDocumentFileUrl(id, { download: false }), [id])
     const downloadUrl = useMemo(() => buildDocumentFileUrl(id, { download: true }), [id])
 
@@ -339,6 +364,7 @@ export function DocumentDetailPage() {
     const canDelete = DELETABLE_STATUSES.has(doc.status)
     const canRetry = doc.status === 'failed'
     const supportsInlinePreview = canPreviewInline(doc.mime_type)
+    const tags = doc.permission_tags ?? []
 
     return (
         <div>
@@ -354,7 +380,7 @@ export function DocumentDetailPage() {
                         新窗口打开
                     </Button>
                 ) : null}
-                {canRetry ? (
+                {isAdmin && canRetry ? (
                     <Button
                         icon={<RedoOutlined />}
                         loading={retryMutation.isPending}
@@ -363,24 +389,36 @@ export function DocumentDetailPage() {
                         重试解析
                     </Button>
                 ) : null}
-                <Popconfirm
-                    title="确认删除该文档？"
-                    description="将同时删除文档内容、所有切片以及云端原文件，无法恢复。"
-                    okText="删除"
-                    okButtonProps={{ danger: true }}
-                    cancelText="取消"
-                    disabled={!canDelete}
-                    onConfirm={() => deleteMutation.mutate()}
-                >
+                {isAdmin ? (
                     <Button
-                        danger
-                        icon={<DeleteOutlined />}
-                        disabled={!canDelete}
-                        loading={deleteMutation.isPending}
+                        onClick={() => {
+                            tagsForm.setFieldsValue({ permission_tags: tags })
+                            setTagsModalOpen(true)
+                        }}
                     >
-                        删除
+                        编辑权限标签
                     </Button>
-                </Popconfirm>
+                ) : null}
+                {isAdmin ? (
+                    <Popconfirm
+                        title="确认删除该文档？"
+                        description="将同时删除文档内容、所有切片以及云端原文件，无法恢复。"
+                        okText="删除"
+                        okButtonProps={{ danger: true }}
+                        cancelText="取消"
+                        disabled={!canDelete}
+                        onConfirm={() => deleteMutation.mutate()}
+                    >
+                        <Button
+                            danger
+                            icon={<DeleteOutlined />}
+                            disabled={!canDelete}
+                            loading={deleteMutation.isPending}
+                        >
+                            删除
+                        </Button>
+                    </Popconfirm>
+                ) : null}
             </Space>
 
             <Title level={3} style={{ marginBottom: 16 }}>{doc.name}</Title>
@@ -403,6 +441,19 @@ export function DocumentDetailPage() {
                 <Descriptions.Item label="文件 hash">{doc.file_hash}</Descriptions.Item>
                 <Descriptions.Item label="MIME 类型">{doc.mime_type}</Descriptions.Item>
                 <Descriptions.Item label="大小">{formatSize(doc.size)}</Descriptions.Item>
+                <Descriptions.Item label="权限标签">
+                    {tags.length === 0 ? (
+                        <Tag>公开</Tag>
+                    ) : (
+                        <Space size={4} wrap>
+                            {tags.map((t) => (
+                                <Tag color={t === '*' ? 'gold' : 'blue'} key={t}>
+                                    {t}
+                                </Tag>
+                            ))}
+                        </Space>
+                    )}
+                </Descriptions.Item>
                 <Descriptions.Item label="上传时间">
                     {new Date(doc.created_at).toLocaleString('zh-CN')}
                 </Descriptions.Item>
@@ -437,6 +488,29 @@ export function DocumentDetailPage() {
                 ) : chunkDetailQuery.data ? (
                     <ChunkDetailBody chunk={chunkDetailQuery.data} />
                 ) : null}
+            </Modal>
+
+            <Modal
+                title="编辑权限标签"
+                open={tagsModalOpen}
+                onCancel={() => setTagsModalOpen(false)}
+                confirmLoading={tagsMutation.isPending}
+                destroyOnHidden
+                okText="保存"
+                onOk={async () => {
+                    const values = await tagsForm.validateFields()
+                    await tagsMutation.mutateAsync(values.permission_tags ?? [])
+                }}
+            >
+                <Form form={tagsForm} layout="vertical">
+                    <Form.Item
+                        name="permission_tags"
+                        label="权限标签"
+                        extra="留空视为公开"
+                    >
+                        <PermissionTagsField />
+                    </Form.Item>
+                </Form>
             </Modal>
         </div>
     )
