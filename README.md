@@ -1,6 +1,6 @@
 # rag-knowledge-base
 
-企业级 RAG 知识库：文档上传解析 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 流式问答 → 答案校验。  
+企业级 RAG 知识库：文档上传解析 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 流式问答 → 答案校验 → **离线评测 / Bad Case 归因**。  
 前端 React，后端 FastAPI + LangGraph，数据库 PostgreSQL 16（pgvector + zhparser），可选 LangSmith 全链路 Trace。
 
 ## 技术栈
@@ -9,10 +9,11 @@
 | --- | --- |
 | 前端 | React 19、TypeScript、Vite 8、Ant Design 6、TanStack Query、React Router |
 | 后端 | FastAPI、Uvicorn、SQLAlchemy 2（asyncio）、Alembic、LangGraph、LangChain |
+| 评测 | RAGAS（faithfulness / answer_relevancy / context_precision / context_recall） |
 | 数据库 | PostgreSQL 16 + pgvector + zhparser（Docker Compose） |
 | 对象存储 | 腾讯云 COS |
 | Embedding / Rerank | 阿里云 DashScope（`text-embedding-v3` / `qwen3-rerank`） |
-| Chat | DeepSeek OpenAI 兼容接口（可改；同客户端也用于路由 / Agent / Verify） |
+| Chat | DeepSeek OpenAI 兼容接口（可改；同客户端也用于路由 / Agent / Verify / 评测） |
 | 可观测性 | LangSmith（`@traceable` + SSE 下发 `trace_id` / `trace_url`） |
 | 包管理 | 后端 `uv`，前端 `npm` |
 | API 客户端 | `@hey-api/openapi-ts`（从 `/openapi.json` 生成） |
@@ -26,6 +27,7 @@
 - **Agentic RAG**：检索不足时由 LLM planner 决定改写 / 换策略 / 拒答（可关）
 - **Rerank**：DashScope `qwen3-rerank` 精排；失败时降级透传不阻断回答
 - **答案校验**：生成后校验引用支撑；失败则替换为统一拒答文案
+- **离线评测**：jsonl 评测集 → 后台异步跑完整 RAG → RAGAS 4 指标 + 引用命中 / 拒答正确率 → Bad Case 自动归因 + 人工覆盖
 - **LangSmith**：开关 + API Key 同时满足才上报；可配 UI 跳转前缀
 
 ### 问答主链路（简化）
@@ -40,6 +42,15 @@ normalize_query → route_query → plan_retrieval ⇄ retrieve → observe_cont
               stream tokens → verify_answer → SSE 结束
 ```
 
+### 评测主链路（简化）
+
+```text
+创建 run → BackgroundTasks
+  → 逐条 ChatService.answer_for_evaluation（独立事务写 item + 进度）
+  → 批量 RAGAS evaluate_batch（拒答 case 跳过）
+  → 规则归因 Bad Case + 聚合指标 → status=completed
+```
+
 ## 仓库结构
 
 ```text
@@ -48,24 +59,27 @@ rag-knowledge-base/
 ├── docker-compose.yml           # leikooo/postgres-pgvector-zhparser:pg16
 ├── postgres.Dockerfile          # 可选：本地编译 zhparser
 ├── backend/
-│   ├── alembic/versions/        # 文档表 / 会话表 / 混合检索迁移
+│   ├── alembic/versions/        # 文档 / 会话 / 混合检索 / 评测表迁移
+│   ├── vendor/scikit-network-stub/  # Python 3.14 下 ragas 依赖 stub
 │   ├── app/
-│   │   ├── api/routes/          # health / documents / chat
+│   │   ├── api/routes/          # health / documents / chat / evaluations
+│   │   ├── evaluation/          # dataset 加载、RAGAS runner、scoring
+│   │   │   └── datasets/        # *.jsonl 评测集（smoke / seed）
 │   │   ├── ingestion/           # 解析、切分、embedding
 │   │   ├── retrieval/           # vector / keyword / hybrid
 │   │   ├── llm/                 # chat、rewriter、planner、reranker、verifier
 │   │   ├── workflows/           # LangGraph 节点与图
-│   │   ├── services/            # document / chat（含 SSE 与 verify）
+│   │   ├── services/            # document / chat / evaluation
 │   │   ├── core/                # config、observability、logging
 │   │   ├── db/                  # models、repositories、session
 │   │   └── storage/             # COS
 │   └── pyproject.toml
 └── frontend/
     ├── src/
-    │   ├── pages/               # Home / Documents / DocumentDetail / Chat
+    │   ├── pages/               # Home / Documents / Chat / Evaluation*
     │   ├── components/          # CitationList、AgentSteps、QueryRoute、
-    │   │                        # ConversationSidebar、TraceIdPanel
-    │   ├── api/                 # SSE chatStream、queryKeys
+    │   │                        # MetricsCard、BadCaseCategorySelect、TraceIdPanel
+    │   ├── api/                 # SSE chatStream、evaluation hooks、queryKeys
     │   └── client/              # openapi-ts 生成代码
     └── vite.config.ts           # /api → :8000
 ```
@@ -77,6 +91,8 @@ rag-knowledge-base/
 - Node.js 20+ 与 npm
 - [uv](https://docs.astral.sh/uv/)
 - Docker Desktop（PostgreSQL）
+
+> **说明（Windows + Python 3.14）**：`ragas` 依赖的 `scikit-network` 暂无 cp314 Windows wheel。项目用 `vendor/scikit-network-stub` 顶替；当前只用经典 4 指标，不依赖真实图算法包。
 
 ## 快速开始
 
@@ -93,8 +109,8 @@ cp .env.example .env
 | --- | --- |
 | `DATABASE_URL` | `postgresql+asyncpg://rag:rag@localhost:5432/rag_kb` |
 | `COS_*` | 腾讯云 COS（文档落对象存储；未配时上传不可用，健康检查为 `not_configured`） |
-| `EMBEDDING_API_KEY` | DashScope API Key（embedding；也可给 rerank 复用） |
-| `CHAT_API_KEY` | Chat 模型 Key（默认 DeepSeek） |
+| `EMBEDDING_API_KEY` | DashScope API Key（embedding；也可给 rerank / 评测复用） |
+| `CHAT_API_KEY` | Chat 模型 Key（默认 DeepSeek；评测 RAGAS 也走它） |
 | `RERANK_API_KEY` | 可选；留空则 `EMBEDDING_API_KEY` → `CHAT_API_KEY` |
 | `CORS_ORIGINS` | 默认 `http://localhost:5173` |
 
@@ -128,7 +144,7 @@ uv run alembic upgrade head
 uv run alembic current
 ```
 
-迁移会启用 `vector` / `zhparser`，创建 `chinese_zh` 文本搜索配置、`content_tsv` 生成列与 GIN 索引，以及文档、分块、会话、引用相关表。
+迁移会启用 `vector` / `zhparser`，创建 `chinese_zh` 文本搜索配置、`content_tsv` 生成列与 GIN 索引，以及文档、分块、会话、引用、**评测 run / item** 相关表。
 
 ### 4. 启动后端
 
@@ -161,7 +177,63 @@ npm run dev
 - `/` 健康看板  
 - `/documents` 文档管理  
 - `/documents/:id` 文档详情 / 分块  
-- `/chat` 知识问答（左侧会话列表 + SSE 流式回答）
+- `/chat` 知识问答（左侧会话列表 + SSE 流式回答）  
+- `/evaluation` 评测分析（新建 run / 列表）  
+- `/evaluation/runs/:id` 评测详情（指标卡 / case 表 / Bad Case 抽屉）
+
+## 评测与 Bad Case
+
+### 内置评测集
+
+放在 `backend/app/evaluation/datasets/*.jsonl`，文件名（不含后缀）即下拉选项：
+
+| 文件 | 规模 | 用途 |
+| --- | --- | --- |
+| `smoke.jsonl` | 5 条 | 冒烟：快速验证全链路 |
+| `seed.jsonl` | 50 条 | 种子集：事实 / 抽象 / 多文档对比 / 专有名词 / 拒答 |
+
+每行一个 JSON 对象，字段：
+
+```json
+{
+  "id": "smoke_001",
+  "question": "...",
+  "expected_answer": "...",
+  "expected_document_names": ["差旅管理制度.md"],
+  "expected_keywords": ["500", "一线城市"],
+  "should_refuse": false,
+  "tags": ["差旅", "事实问答"]
+}
+```
+
+- `expected_document_names` / `expected_keywords`：用于**引用命中率**判定  
+- `should_refuse=true`：期望拒答；不计入引用命中分母，也不喂给 RAGAS  
+
+新增评测集：在该目录再放一个 `xxx.jsonl`，刷新页面即可选。**当前无自动出题**，需手写 jsonl。
+
+### 跑一次评测
+
+1. 先保证知识库文档已入库（`ready`）  
+2. 打开 http://localhost:5173/evaluation →「新建评测」  
+3. 名称随意，评测集选 `smoke` 或 `seed` →「开始评测」  
+4. 列表会轮询进度；case 跑完后还要算 RAGAS（通常再一两分钟），指标卡才会填满  
+5. 进入详情页可筛选 Bad Case、点开 case 抽屉人工改归因 / 备注  
+
+评测走 `answer_for_evaluation`：**不写会话消息**，避免污染线上聊天历史。
+
+### 指标说明
+
+| 指标 | 含义 |
+| --- | --- |
+| Faithfulness | 答案被检索片段支撑的程度（RAGAS） |
+| Answer Relevancy | 回答与问题相关性（RAGAS） |
+| Context Precision | 召回上下文相对参考答案的精度（RAGAS） |
+| Context Recall | 参考答案关键信息被召回的覆盖度（RAGAS） |
+| 引用命中率 | actual citations 命中期望文档名 / 关键词；拒答 case 不计 |
+| 拒答正确率 | `actual_refused == should_refuse` 的比例 |
+| 平均耗时 / 首 token 延迟 | 端到端与首 token；拒答 case 不计入首 token 均值 |
+
+Bad Case 先由规则自动归因（召回 / rerank / 生成 / 拒答误判等），前端可 PATCH 覆盖。
 
 ## 配置说明
 
@@ -253,6 +325,12 @@ docker compose down
 | `GET/POST` | `/api/conversations` | 会话列表 / 创建 |
 | `GET/DELETE` | `/api/conversations/{id}` | 会话详情（含消息）/ 删除 |
 | `POST` | `/api/conversations/{id}/chat` | **SSE** 流式问答 |
+| `GET` | `/api/evaluations/datasets` | 可用评测集（jsonl 名 + 条数） |
+| `GET/POST` | `/api/evaluations/runs` | 评测 run 列表 / 创建（后台异步执行） |
+| `GET/DELETE` | `/api/evaluations/runs/{run_id}` | run 详情 / 删除 |
+| `GET` | `/api/evaluations/runs/{run_id}/items` | case 分页（可筛 Bad Case / 归因） |
+| `GET` | `/api/evaluations/items/{item_id}` | 单条 case 详情 |
+| `PATCH` | `/api/evaluations/items/{item_id}` | 人工覆盖 Bad Case 归因 / 备注 |
 
 ### SSE 事件（chat）
 
@@ -288,15 +366,21 @@ docker compose down
 | `npm run gen:api` 失败 | 后端未开 | 先保证 `http://127.0.0.1:8000/openapi.json` 200 |
 | `Could not import module "app.main"` | 启动路径不对 | 在 `backend` 下：`uv run uvicorn app.main:app ...` |
 | 改了 `.env` 不生效 | Settings 启动缓存 | 重启 uvicorn（`--reload` 只看代码，不热加载 `.env`） |
+| 评测下拉没有集 / `评测集不存在` | `datasets/` 缺 jsonl 或文件名不对 | 确认 `backend/app/evaluation/datasets/*.jsonl` 存在；名称不带后缀 |
+| 评测进度 5/5 但指标全是 `-` | 还在算 RAGAS / 聚合 | 等一两分钟；详情页会提示「指标计算中」并自动刷新 |
+| `uv add ragas` 编译 `scikit-network` 失败 | Python 3.14 无官方 Windows wheel | 用仓库已配的 path stub：`uv sync` 即可，勿强行源码编译 |
+| `KeyError: 'embedding'` 启动 / 迁移时报错 | ORM 上 Index 挂在空模型 / stub 类 | `DocumentChunk.__table_args__` 必须与完整列定义在同一类上 |
 
 ## 开发约定
 
 1. 密钥只放根目录 `.env`，提交用 `.env.example`。
 2. 后端改动 OpenAPI 后执行 `npm run gen:api`。
-3. 新增 ORM 模型继承 `app.db.base.Base`，用 Alembic 迁移。
+3. 新增 ORM 模型继承 `app.db.base.Base`，用 Alembic 迁移；**autogenerate 后务必检查**，避免误删 HNSW / GIN 等手写索引。
 4. 业务异常走 `AppException`，由全局处理器转 JSON。
 5. Embedding 维度与迁移中的 `Vector(N)` 必须一致。
 6. `content_tsv` 为数据库生成列，应用层插入 chunk 时不要手写该字段。
+7. 评测集只认 `datasets/*.jsonl`；改文件后无需重启后端（下次 `list/load` 会读盘），前端刷新即可。
+8. 评测执行用 `BackgroundTasks` + 独立 `AsyncSessionLocal`；单条 case 失败写 `error_message`，不拖垮整个 run。
 
 ## 许可证
 
