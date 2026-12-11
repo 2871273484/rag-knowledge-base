@@ -4,8 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import EventSourceResponse
 from fastapi.sse import ServerSentEvent
-
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, RateLimited
 from app.api.schemas.chat import (
     ChatRequest,
     ConversationCreate,
@@ -113,6 +112,7 @@ async def stream_chat(
     conversation_id: UUID,
     payload: ChatRequest,
     user: CurrentUser,
+    _rate_limit: RateLimited,
     session: DbSession,
 ) -> AsyncIterable[ServerSentEvent]:
     """SSE 流式问答。

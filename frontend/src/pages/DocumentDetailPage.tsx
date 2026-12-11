@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEventHandler } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
     Alert,
     Button,
     Card,
     Descriptions,
+    Progress,
     Empty,
     Form,
     List,
@@ -20,6 +21,7 @@ import {
 } from 'antd'
 import {
     ArrowLeftOutlined,
+    CloudUploadOutlined,
     DeleteOutlined,
     DownloadOutlined,
     EyeOutlined,
@@ -37,10 +39,13 @@ import {
 } from '@/client/sdk.gen'
 import { PermissionTagsField } from '@/components/PermissionTagsField'
 import { useAuthStore } from '@/stores/authStore'
+import { client } from '@/client/client.gen'
+import { formDataBodySerializer } from '@/client/client'
 import type {
     DocumentChunkDetail,
     DocumentChunkRead,
     DocumentRead,
+    IngestionTaskRead,
 } from '@/client/types.gen'
 import {
     getStatusColor,
@@ -266,6 +271,76 @@ function ChunkDetailBody({ chunk }: { chunk: DocumentChunkDetail }) {
     )
 }
 
+const TASK_TYPE_LABEL: Record<IngestionTaskRead['task_type'], string> = {
+    ingest: '首次入库',
+    reindex: '增量重建',
+}
+
+const TASK_STATUS_COLOR: Record<IngestionTaskRead['status'], string> = {
+    pending: 'default',
+    running: 'processing',
+    success: 'success',
+    failed: 'error',
+}
+
+const TASK_STATUS_LABEL: Record<IngestionTaskRead['status'], string> = {
+    pending: '排队中',
+    running: '执行中',
+    success: '已完成',
+    failed: '失败',
+}
+
+function IngestionTaskCard({ task }: { task: IngestionTaskRead }) {
+    const percent =
+        task.progress_total > 0
+            ? Math.min(100, Math.round((task.progress_done / task.progress_total) * 100))
+            : 0
+    return (
+        <Card title="最近一次入库任务" style={{ marginBottom: 24 }}>
+            <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+                <Space wrap>
+                    <Tag>{TASK_TYPE_LABEL[task.task_type]}</Tag>
+                    <Tag color={TASK_STATUS_COLOR[task.status]}>{TASK_STATUS_LABEL[task.status]}</Tag>
+                    <Text type="secondary">
+                        创建于 {new Date(task.created_at).toLocaleString('zh-CN')}
+                    </Text>
+                </Space>
+                <Progress
+                    percent={percent}
+                    status={
+                        task.status === 'failed'
+                            ? 'exception'
+                            : task.status === 'success'
+                              ? 'success'
+                              : 'active'
+                    }
+                    format={() =>
+                        task.progress_total > 0
+                            ? `${task.progress_done} / ${task.progress_total}`
+                            : task.status === 'success'
+                              ? '完成'
+                              : '等待中'
+                    }
+                />
+                {task.error_message ? (
+                    <Alert type="error" showIcon message="任务失败" description={task.error_message} />
+                ) : null}
+            </Space>
+        </Card>
+    )
+}
+
+async function reindexDocument(documentId: string, file: File): Promise<DocumentRead> {
+    const result = await client.post({
+        ...formDataBodySerializer,
+        url: '/api/documents/{document_id}/reindex',
+        path: { document_id: documentId },
+        body: { file },
+        headers: { 'Content-Type': null },
+    })
+    return result.data as DocumentRead
+}
+
 // ================= 主页面 =================
 
 export function DocumentDetailPage() {
@@ -278,6 +353,7 @@ export function DocumentDetailPage() {
     const [activeChunkId, setActiveChunkId] = useState<string | null>(null)
     const [tagsModalOpen, setTagsModalOpen] = useState(false)
     const [tagsForm] = Form.useForm<{ permission_tags: string[] }>()
+    const reindexInputRef = useRef<HTMLInputElement>(null)
 
     const docQuery = useQuery({
         queryKey: ['documents', 'detail', id],
@@ -317,6 +393,22 @@ export function DocumentDetailPage() {
         },
         enabled: !!activeChunkId,
     })
+
+    const reindexMutation = useMutation({
+        mutationFn: async (file: File) => reindexDocument(id, file),
+        onSuccess: () => {
+            message.success('已提交重新索引，正在解析与增量更新')
+            queryClient.invalidateQueries({ queryKey: ['documents'] })
+        },
+    })
+
+    const onPickReindexFile: ChangeEventHandler<HTMLInputElement> = (event) => {
+        const file = event.target.files?.[0]
+        if (file) {
+            reindexMutation.mutate(file)
+        }
+        event.target.value = ''
+    }
 
     const retryMutation = useMutation({
         mutationFn: async () => {
@@ -380,6 +472,25 @@ export function DocumentDetailPage() {
                         新窗口打开
                     </Button>
                 ) : null}
+                {isAdmin ? (
+                    <>
+                        <input
+                            ref={reindexInputRef}
+                            type="file"
+                            accept=".pdf,.docx,.md,.markdown,.html,.htm"
+                            style={{ display: 'none' }}
+                            onChange={onPickReindexFile}
+                        />
+                        <Button
+                            icon={<CloudUploadOutlined />}
+                            disabled={!isTerminalStatus(doc.status)}
+                            loading={reindexMutation.isPending}
+                            onClick={() => reindexInputRef.current?.click()}
+                        >
+                            上传新版本
+                        </Button>
+                    </>
+                ) : null}
                 {isAdmin && canRetry ? (
                     <Button
                         icon={<RedoOutlined />}
@@ -437,6 +548,9 @@ export function DocumentDetailPage() {
                 <Descriptions.Item label="状态">
                     <Tag color={getStatusColor(doc.status)}>{getStatusLabel(doc.status)}</Tag>
                 </Descriptions.Item>
+                <Descriptions.Item label="版本">
+                    <Tag color="purple">v{doc.version ?? 1}</Tag>
+                </Descriptions.Item>
                 <Descriptions.Item label="ID">{doc.id}</Descriptions.Item>
                 <Descriptions.Item label="文件 hash">{doc.file_hash}</Descriptions.Item>
                 <Descriptions.Item label="MIME 类型">{doc.mime_type}</Descriptions.Item>
@@ -461,6 +575,8 @@ export function DocumentDetailPage() {
                     {new Date(doc.updated_at).toLocaleString('zh-CN')}
                 </Descriptions.Item>
             </Descriptions>
+
+            {doc.latest_task ? <IngestionTaskCard task={doc.latest_task} /> : null}
 
             <Card title="原文预览" style={{ marginBottom: 24 }}>
                 <PreviewArea mimeType={doc.mime_type} previewUrl={previewUrl} />

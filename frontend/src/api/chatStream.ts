@@ -7,6 +7,8 @@ export interface ChatStartEvent {
     traceId: string | null
     /** LangSmith UI 跳转 URL: 后端按 LANGSMITH_RUN_URL_PREFIX 拼好下发，未配置为 null */
     traceUrl: string | null
+    /** 语义缓存：true 表示本次回答来自缓存命中，跳过了图与 LLM */
+    cacheHit: boolean
 }
 export interface ChatCitationsEvent {
     type: 'citations'
@@ -85,7 +87,8 @@ export async function streamChat({
             signal,
             // 默认会在 tab 切换到后台时关闭连接，问答场景不希望中断
             openWhenHidden: true,
-            async onopen(response) {      // 401 时与全局 HTTP 拦截器对齐：清登录态 + 跳登录页
+            async onopen(response) {
+                // 401 时与全局 HTTP 拦截器对齐：清登录态 + 跳登录页
                 if (response.status === 401) {
                     useAuthStore.getState().logout()
                     if (window.location.pathname !== '/login') {
@@ -93,6 +96,23 @@ export async function streamChat({
                         window.location.replace(`/login?back=${encodeURIComponent(back)}`)
                     }
                     throw new FatalSseError('请先登录')
+                }
+                // 限流等错误在流开始前就以 JSON 返回。不抛出去的话，
+                // fetch-event-source 会把响应体当 SSE 读完，对话气泡里看不到错误。
+                if (!response.ok) {
+                    const text = await response.text()
+                    try {
+                        throw new FatalSseError(JSON.stringify(JSON.parse(text)))
+                    } catch (err) {
+                        if (err instanceof FatalSseError) throw err
+                        throw new FatalSseError(text || `${response.status} ${response.statusText}`)
+                    }
+                }
+                const contentType = response.headers.get('content-type') ?? ''
+                if (!contentType.startsWith('text/event-stream')) {
+                    throw new FatalSseError(
+                        `Expected content-type text/event-stream, got ${contentType || 'empty'}`,
+                    )
                 }
             },
             onmessage(msg) {
@@ -104,6 +124,7 @@ export async function streamChat({
                             type: 'start',
                             traceId: data.trace_id ?? null,
                             traceUrl: data.trace_url ?? null,
+                            cacheHit: Boolean(data.cache_hit),
                         })
                         break
                     case 'query_route':

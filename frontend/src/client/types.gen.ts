@@ -405,6 +405,19 @@ export type DocumentPermissionTagsUpdate = {
 /**
  * DocumentRead
  */
+export type IngestionTaskRead = {
+    id: string;
+    task_type: 'ingest' | 'reindex';
+    status: 'pending' | 'running' | 'success' | 'failed';
+    retry_count: number;
+    error_message?: string | null;
+    progress_total: number;
+    progress_done: number;
+    started_at?: string | null;
+    finished_at?: string | null;
+    created_at: string;
+};
+
 export type DocumentRead = {
     /**
      * Id
@@ -434,6 +447,16 @@ export type DocumentRead = {
      * Error Message
      */
     error_message?: string | null;
+    /**
+     * Version
+     *
+     * 每次 reindex 成功 +1
+     */
+    version?: number;
+    /**
+     * Latest Task
+     */
+    latest_task?: IngestionTaskRead | null;
     /**
      * Permission Tags
      */
@@ -955,6 +978,12 @@ export type MessageRead = {
      * Trace Url
      */
     trace_url?: string | null;
+    /**
+     * Cache Hit
+     *
+     * 语义缓存：true 表示本条 assistant 消息来自缓存命中
+     */
+    cache_hit?: boolean;
 };
 
 /**
@@ -1613,6 +1642,12 @@ export type GetDocumentChunkResponse = GetDocumentChunkResponses[keyof GetDocume
 
 export type ListConversationsData = {
     body?: never;
+    headers?: {
+        /**
+         * Authorization
+         */
+        Authorization?: string | null;
+    };
     path?: never;
     query?: {
         /**
@@ -1678,6 +1713,12 @@ export type CreateConversationResponse = CreateConversationResponses[keyof Creat
 
 export type DeleteConversationData = {
     body?: never;
+    headers?: {
+        /**
+         * Authorization
+         */
+        Authorization?: string | null;
+    };
     path: {
         /**
          * Conversation Id
@@ -1708,6 +1749,12 @@ export type DeleteConversationResponse = DeleteConversationResponses[keyof Delet
 
 export type GetConversationData = {
     body?: never;
+    headers?: {
+        /**
+         * Authorization
+         */
+        Authorization?: string | null;
+    };
     path: {
         /**
          * Conversation Id
@@ -1738,6 +1785,12 @@ export type GetConversationResponse = GetConversationResponses[keyof GetConversa
 
 export type StreamChatData = {
     body: ChatRequest;
+    headers?: {
+        /**
+         * Authorization
+         */
+        Authorization?: string | null;
+    };
     path: {
         /**
          * Conversation Id

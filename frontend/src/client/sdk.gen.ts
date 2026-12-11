@@ -107,7 +107,7 @@ export const listDocumentChunks = <ThrowOnError extends boolean = false>(options
 export const getDocumentChunk = <ThrowOnError extends boolean = false>(options: Options<GetDocumentChunkData, ThrowOnError>): RequestResult<GetDocumentChunkResponses, GetDocumentChunkErrors, ThrowOnError> => (options.client ?? client).get<GetDocumentChunkResponses, GetDocumentChunkErrors, ThrowOnError>({ url: '/api/documents/{document_id}/chunks/{chunk_id}', ...options });
 
 /**
- * 按更新时间倒序分页列出所有会话
+ * 按更新时间倒序分页列出当前用户的会话
  */
 export const listConversations = <ThrowOnError extends boolean = false>(options?: Options<ListConversationsData, ThrowOnError>): RequestResult<ListConversationsResponses, ListConversationsErrors, ThrowOnError> => (options?.client ?? client).get<ListConversationsResponses, ListConversationsErrors, ThrowOnError>({ url: '/api/conversations', ...options });
 
