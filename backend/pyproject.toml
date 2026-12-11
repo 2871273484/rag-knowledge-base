@@ -20,6 +20,7 @@ dependencies = [
     "langchain-text-splitters>=1.2.0",
     "langgraph>=1.2.25",
     "langsmith>=0.8.3",
+    "mcp>=2.3.0",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
