@@ -1,7 +1,7 @@
 # rag-knowledge-base
 
-企业级 RAG 知识库：JWT 登录与 RBAC 权限标签 → 文档上传解析 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 流式问答 → 答案校验 → **离线评测 / Bad Case 归因**。  
-前端 React，后端 FastAPI + LangGraph，数据库 PostgreSQL 16（pgvector + zhparser），可选 LangSmith 全链路 Trace。
+企业级 RAG 知识库：JWT 登录与 RBAC 权限标签 → Celery 异步入库 / 增量重建 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 语义缓存 → 流式问答 → 答案校验 → 滑动窗口限流 → **离线评测 / Bad Case 归因** → **MCP 工具**。  
+前端 React，后端 FastAPI + LangGraph，数据库 PostgreSQL 16（pgvector + zhparser），Redis Stack 承担缓存、限流和任务队列，可选 LangSmith 全链路 Trace。
 
 ## 技术栈
 
@@ -11,10 +11,12 @@
 | 后端 | FastAPI、Uvicorn、SQLAlchemy 2（asyncio）、Alembic、LangGraph、LangChain |
 | 评测 | RAGAS（faithfulness / answer_relevancy / context_precision / context_recall） |
 | 数据库 | PostgreSQL 16 + pgvector + zhparser（Docker Compose） |
+| 缓存 / 队列 | Redis Stack 7.4（RediSearch）、Celery |
 | 对象存储 | 腾讯云 COS |
 | Embedding / Rerank | 阿里云 DashScope（`text-embedding-v3` / `qwen3-rerank`） |
 | Chat | DeepSeek OpenAI 兼容接口（可改；同客户端也用于路由 / Agent / Verify / 评测） |
 | 可观测性 | LangSmith（`@traceable` + SSE 下发 `trace_id` / `trace_url`） |
+| 对外工具 | MCP Streamable HTTP（`/mcp`，JWT） |
 | 包管理 | 后端 `uv`，前端 `npm` |
 | API 客户端 | `@hey-api/openapi-ts`（从 `/openapi.json` 生成） |
 
@@ -24,7 +26,12 @@
 - **用户与角色（管理员）**：用户 CRUD、重置密码、分配角色；角色 CRUD、权限标签；内置角色不可删
 - **文档权限标签**：上传时可设 `permission_tags`；空 / 不传视为公开；检索与列表按用户有效标签过滤（`admin` 持 `*` 通配）
 - **文档管理**：上传（Markdown / PDF / DOCX / HTML）、Docling 解析切分、Embedding 入库、详情与分块浏览、预览/下载、删除/重试（上传/删除/改标签为管理员）
+- **异步入库**：上传与失败重试写入 `ingestion_tasks`，由 Celery 解析、切分、向量化；文档详情展示最近一次任务进度
+- **增量重建**：管理员上传同 MIME 的新版本；按 `chunk_hash` 复用未变片段的向量，成功后 `version + 1`。chunk hash 冲突时退回全量重建
 - **知识问答**：SSE 流式回答、引用角标跳转、会话侧栏（按用户隔离：新建 / 切换 / 删除）
+- **语义缓存**：问题向量与缓存问题的余弦相似度达到阈值，且权限范围完全一致时直接返回答案；前端显示「缓存命中」
+- **滑动窗口限流**：登录用户的问答、上传、重新索引共用每分钟配额（Redis Sorted Set）
+- **MCP**：`/mcp` 暴露问答、文档列表、入库状态、库规模统计，以及管理员 base64 上传
 - **Query 路由**：original / rewrite / HyDE / multi_query（可关）
 - **混合检索**：向量（pgvector）+ 中文全文（zhparser `chinese_zh`）→ RRF 融合；前端引用标签显示「向量 / 关键词 / 混合」
 - **Agentic RAG**：检索不足时由 LLM planner 决定改写 / 换策略 / 拒答（可关）
@@ -54,26 +61,42 @@ normalize_query → route_query → plan_retrieval ⇄ retrieve → observe_cont
   → 规则归因 Bad Case + 聚合指标 → status=completed
 ```
 
+### 入库主链路（简化）
+
+上传接口只落 COS 和任务行，解析在 worker 里跑。
+
+```text
+上传 / 重试 / 重新索引 → ingestion_tasks
+  → Celery ingest_document 或 reindex_document
+       ingest：解析 → 切分 → embedding → ready
+       reindex：按 chunk_hash 增量；hash 冲突则全量重建 → version + 1
+```
+
+### MCP
+
+`POST /mcp`，Streamable HTTP，JSON 响应，无状态。请求头带登录拿到的 `Authorization: Bearer <token>`。`ask_knowledge_base` 走同一套检索和图，不写会话。
+
 ## 仓库结构
 
 ```text
 rag-knowledge-base/
 ├── .env.example                 # 根目录 .env 模板（后端从这里读）
-├── docker-compose.yml           # leikooo/postgres-pgvector-zhparser:pg16
+├── docker-compose.yml           # Postgres（pgvector + zhparser）与 Redis Stack
 ├── postgres.Dockerfile          # 可选：本地编译 zhparser
 ├── backend/
-│   ├── alembic/versions/        # 文档 / 会话 / 混合检索 / 评测表迁移
+│   ├── alembic/versions/        # 文档 / 会话 / 混合检索 / 评测 / 入库任务迁移
 │   ├── vendor/scikit-network-stub/  # Python 3.14 下 ragas 依赖 stub
 │   ├── app/
 │   │   ├── api/routes/          # auth / users / roles / documents / chat / evaluations
 │   │   ├── evaluation/          # dataset 加载、RAGAS runner、scoring
 │   │   │   └── datasets/        # *.jsonl 评测集（smoke / seed）
-│   │   ├── ingestion/           # 解析、切分、embedding
+│   │   ├── ingestion/           # 解析、切分、embedding、Celery 任务
+│   │   ├── mcp_server/          # MCP 鉴权、五个工具
 │   │   ├── retrieval/           # vector / keyword / hybrid（可按 permission_tags 过滤）
 │   │   ├── llm/                 # chat、rewriter、planner、reranker、verifier
 │   │   ├── workflows/           # LangGraph 节点与图
-│   │   ├── services/            # auth / user / role / permission / document / chat / evaluation
-│   │   ├── core/                # config、security(JWT)、observability、logging
+│   │   ├── services/            # auth / user / role / permission / document / chat / evaluation / semantic cache
+│   │   ├── core/                # config、security(JWT)、observability、redis、rate limiter、logging
 │   │   ├── db/                  # models、repositories、session、seed
 │   │   └── storage/             # COS
 │   └── pyproject.toml
@@ -94,7 +117,7 @@ rag-knowledge-base/
 - Python **≥ 3.14**（见 `backend/pyproject.toml`）
 - Node.js 20+ 与 npm
 - [uv](https://docs.astral.sh/uv/)
-- Docker Desktop（PostgreSQL）
+- Docker Desktop（PostgreSQL、Redis）
 
 > **说明（Windows + Python 3.14）**：`ragas` 依赖的 `scikit-network` 暂无 cp314 Windows wheel。项目用 `vendor/scikit-network-stub` 顶替；当前只用经典 4 指标，不依赖真实图算法包。
 
@@ -122,15 +145,17 @@ cp .env.example .env
 
 可选：开启 LangSmith（见下方「LangSmith」）。`.env` 已 gitignore，勿提交密钥。
 
-### 2. 启动 PostgreSQL
+### 2. 启动 PostgreSQL 与 Redis
 
 ```bash
 docker compose up -d
 docker compose ps
 docker compose exec postgres pg_isready -U rag -d rag_kb
+docker compose exec redis redis-cli ping
 ```
 
-默认镜像：`leikooo/postgres-pgvector-zhparser:pg16`（预装 **pgvector + zhparser**，免本地编译）。
+Postgres 默认镜像：`leikooo/postgres-pgvector-zhparser:pg16`（预装 **pgvector + zhparser**，免本地编译）。  
+Redis 使用 `redis/redis-stack-server:7.4.0-v0`（带 RediSearch，语义缓存走 KNN，不用在应用里扫全量 key）。同一个实例分三个库：应用缓存与限流 `db 0`，Celery broker `db 1`，结果 `db 2`。
 
 国内拉镜像慢时，可为 Docker 配置 registry mirrors（如 `docker.1panel.live` / `docker.1ms.run`），或：
 
@@ -150,7 +175,7 @@ uv run alembic upgrade head
 uv run alembic current
 ```
 
-迁移会启用 `vector` / `zhparser`，创建 `chinese_zh` 文本搜索配置、`content_tsv` 生成列与 GIN 索引，以及文档、分块、会话、引用、**用户 / 角色**、**评测 run / item** 相关表。
+迁移会启用 `vector` / `zhparser`，创建 `chinese_zh` 文本搜索配置、`content_tsv` 生成列与 GIN 索引，以及文档、分块、会话、引用、**用户 / 角色**、**评测 run / item**、**入库任务** 相关表，并为文档增加 `version`。
 
 ### 4. 启动后端
 
@@ -177,8 +202,20 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 - `LangSmith tracing enabled: project=...` → 已开
 - `LangSmith tracing disabled (...)` → 未开（前端不会出现 Trace 条）
 - `seeding default admin user and built-in roles` → 正在写入默认账号
+- `StreamableHTTP session manager started` → MCP 会话管理器已挂上
 
-### 5. 启动前端
+### 5. 启动 Celery Worker
+
+上传、失败重试和重新索引都把解析丢给 worker。只开 uvicorn 时，文档会停在处理中。
+
+```bash
+cd backend
+uv run celery -A app.celery_app worker -l info --pool=threads --concurrency=4
+```
+
+Windows 要用 `--pool=threads`。默认 prefork 在 Windows 上起不来。任务名是 `ingest_document` 和 `reindex_document`。
+
+### 6. 启动前端
 
 ```bash
 cd frontend
@@ -195,7 +232,7 @@ npm run dev
 | `/login` | 登录 |
 | `/` | 健康看板 |
 | `/documents` | 文档管理（管理员可上传 / 删改标签） |
-| `/documents/:id` | 文档详情 / 分块 / 预览 |
+| `/documents/:id` | 文档详情 / 分块 / 预览 / 上传新版本 |
 | `/chat` | 知识问答（会话按用户隔离） |
 | `/users` | 用户管理（**仅管理员**） |
 | `/roles` | 角色管理（**仅管理员**） |
@@ -275,6 +312,10 @@ Bad Case 先由规则自动归因（召回 / rerank / 生成 / 拒答误判等�
 | 校验 | `VERIFY_ANSWER_ENABLED` | `true` |
 | JWT | `JWT_SECRET` / `JWT_ALGORITHM` / `JWT_EXPIRE_MINUTES` | 必配密钥 / `HS256` / `1440` |
 | 默认管理员 | `DEFAULT_ADMIN_USERNAME` / `PASSWORD` / `DISPLAY_NAME` | `admin` / `admin` / `管理员`（仅库空时 seed） |
+| Redis | `REDIS_URL` | `redis://localhost:6379/0`（语义缓存与限流） |
+| Celery | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` / `.../2` |
+| 语义缓存 | `SEMANTIC_CACHE_ENABLED` / `TTL_SECONDS` / `MIN_SIMILARITY` | `True` / `3600` / `0.92`（关则问答主链路不查也不写） |
+| 限流 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_PER_MINUTE` | `True` / `60`（问答、上传、重新索引共用；列表和详情不计入） |
 | LangSmith | 见下一节 | 默认关闭 |
 
 `.env.example` 里的 `HF_ENDPOINT` 仅作 Docling / HuggingFace 下载镜像提示，**应用 Settings 不会读取**；需要时在 shell 里自行 `export`。
@@ -310,6 +351,7 @@ https://smith.langchain.com/o/<org_id>/projects/p/<project_id>
 cd backend
 uv sync
 uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uv run celery -A app.celery_app worker -l info --pool=threads --concurrency=4
 uv run alembic upgrade head
 uv run alembic current
 uv run alembic revision --autogenerate -m "desc"
@@ -331,6 +373,7 @@ npm run lint
 ```bash
 docker compose up -d
 docker compose logs -f postgres
+docker compose logs -f redis
 docker compose down
 ```
 
@@ -350,16 +393,17 @@ docker compose down
 | `PUT` | `/api/users/{id}/roles` | 覆盖分配角色（**管理员**） |
 | `GET/POST` | `/api/roles` | 角色列表 / 创建（**管理员**） |
 | `PATCH/DELETE` | `/api/roles/{id}` | 更新描述与标签 / 删除（**管理员**；`admin`/`user` 不可删） |
-| `GET/POST` | `/api/documents` | 文档列表（按标签过滤）/ 上传（**管理员**；表单字段 `permission_tags` 为 JSON 数组字符串） |
+| `GET/POST` | `/api/documents` | 文档列表（按标签过滤）/ 上传（**管理员**，上传计入限流；表单字段 `permission_tags` 为 JSON 数组字符串） |
 | `GET/DELETE` | `/api/documents/{id}` | 文档详情 / 删除（删除为**管理员**） |
 | `PATCH` | `/api/documents/{id}/permission-tags` | 更新文档权限标签（**管理员**） |
-| `POST` | `/api/documents/{id}/retry` | 失败重试入库 |
+| `POST` | `/api/documents/{id}/retry` | 失败重试入库（重新投递 Celery） |
+| `POST` | `/api/documents/{id}/reindex` | 上传同 MIME 新版本并增量重建（**管理员**，计入限流） |
 | `GET` | `/api/documents/{id}/file` | 预览 / 下载原文件 |
 | `GET` | `/api/documents/{id}/chunks` | 分块列表 |
 | `GET` | `/api/documents/{id}/chunks/{chunk_id}` | 单个分块 |
 | `GET/POST` | `/api/conversations` | 当前用户的会话列表 / 创建 |
 | `GET/DELETE` | `/api/conversations/{id}` | 会话详情（含消息）/ 删除（归属校验） |
-| `POST` | `/api/conversations/{id}/chat` | **SSE** 流式问答 |
+| `POST` | `/api/conversations/{id}/chat` | **SSE** 流式问答（计入限流；命中语义缓存时 `cache_hit=true`） |
 | `GET` | `/api/evaluations/datasets` | 可用评测集（jsonl 名 + 条数；**管理员**） |
 | `GET/POST` | `/api/evaluations/runs` | 评测 run 列表 / 创建（**管理员**；后台异步执行） |
 | `GET/DELETE` | `/api/evaluations/runs/{run_id}` | run 详情 / 删除（**管理员**） |
@@ -371,8 +415,9 @@ docker compose down
 
 大致顺序：
 
-`message_start`（含 `trace_id` / `trace_url`）→ `query_route` → `agent_steps` → `citations` → `token`… → `verify_result`（可选）→ `message_end`  
-出错时发送 `error`。
+未命中缓存：`message_start`（含 `trace_id` / `trace_url`，`cache_hit=false`）→ `query_route` → `agent_steps` → `citations` → `token`… → `verify_result`（可选）→ `message_end`。  
+命中缓存：`message_start`（`cache_hit=true`）→ `citations` → 一次 `token`（整段答案）→ `message_end`，跳过路由、Agent 和校验。  
+出错时发送 `error`。超过限流时 HTTP **429**，body 为 `{ "code": "rate_limited", "message": "..." }`，不会进入事件流。
 
 前端用 `@microsoft/fetch-event-source` 消费（见 `frontend/src/api/chatStream.ts`）。
 
@@ -390,6 +435,35 @@ docker compose down
 - 文档 `permission_tags` 为空 → **公开**（任意登录用户可见）  
 - 角色含 `*` → 管理员通配，列表 / 检索不做标签过滤  
 - 普通用户只能看到「公开」或与自身标签有交集的文档；问答检索同样按标签收窄  
+
+## MCP
+
+服务挂在 `http://localhost:8000/mcp`。初始化与 `tools/list` 不校验登录；调用工具时读取 `Authorization: Bearer <token>`，缺 token 返回「请先登录」。上传只允许管理员。
+
+| 工具 | 说明 |
+| --- | --- |
+| `ask_knowledge_base` | 按调用者权限问答，不写会话；校验失败时 `refused=true` |
+| `list_documents` | 当前用户可见文档 |
+| `get_document_status` | 文档状态与最近一次 ingest / reindex 进度 |
+| `get_knowledge_base_stats` | 可见文档数、chunk 数、最近入库时间 |
+| `upload_document` | 管理员，文件内容为 base64；解析仍走 Celery |
+
+Cursor / Grok Build 可写成：
+
+```json
+{
+  "mcpServers": {
+    "rag-kb": {
+      "url": "http://localhost:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <登录接口返回的 token>"
+      }
+    }
+  }
+}
+```
+
+MCP 直接调服务，不走 HTTP 限流。默认请求体大约 4MB，大文件仍用页面上传。当前 SDK 为 mcp 2.x，`FastMCP` 已改名为 `MCPServer`。
 
 ## 本地排障
 
@@ -417,6 +491,11 @@ docker compose down
 | 普通用户看不到刚上传的文档 | 文档标签与用户角色标签无交集 | 文档留空（公开）或给角色加上对应 `permission_tags` |
 | 切账号后聊天还是别人的会话 | 本地 `conversation_id` 未按用户隔离 | 前端 key 为 `rag.chat.conversation_id.<userId>`；清 localStorage 或重新登录 |
 | 上传返回 403 | 非管理员调了上传接口 | 用 admin 账号，或给该用户挂 `admin` 角色 |
+| 文档一直停在解析 / 索引 | Celery worker 没启动，或 Redis 不可用 | `docker compose ps` 确认 redis；在 `backend` 下按上文命令启动 worker |
+| 问答或上传返回 429 | 滑动窗口已满 | 等窗口滑出，或调大 `RATE_LIMIT_PER_MINUTE` 后重启后端。列表轮询不计入 |
+| 相似问题没有「缓存命中」 | 缓存关、相似度不够、权限范围不同，或 Redis 无 RediSearch | 确认 `SEMANTIC_CACHE_ENABLED` 与 Redis Stack；改阈值后重启后端 |
+| MCP 工具返回「请先登录」 | 请求没带 Bearer token，或 token 过期 | 先 `POST /api/auth/login`，把 token 填进 MCP 配置。默认 24 小时过期 |
+| `/mcp` 连不上 | 后端没起来，或会话管理器没进 lifespan | 看启动日志是否有 `StreamableHTTP session manager started` |
 | 删不掉 `admin` / `user` 角色 | 内置角色保护 | 预期行为；可改描述与标签，不可删 |
 
 ## 开发约定
@@ -431,6 +510,8 @@ docker compose down
 8. 评测执行用 `BackgroundTasks` + 独立 `AsyncSessionLocal`；单条 case 失败写 `error_message`，不拖垮整个 run。
 9. 管理员接口依赖 `CurrentAdmin`（角色名 `admin` 或标签含 `*`）；不要在前端单独「藏按钮」当安全边界。
 10. 文档上传 `permission_tags` 必须是 **JSON 数组字符串**（如 `'["hr","public"]'`）；空 / 不传 = 公开。
+11. 入库与重建只在 Celery worker 中执行；改 pipeline 后要重启 worker，`--reload` 管不到它。
+12. 语义缓存的权限范围按标签集合的哈希比对，子集不算命中。查缓存失败按未命中继续走主链路。
 
 ## 许可证
 
