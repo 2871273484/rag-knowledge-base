@@ -96,12 +96,17 @@ export function RolesPage() {
 
     return (
         <div>
-            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-                <h2 style={{ margin: 0 }}>角色管理</h2>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+            <div className="toolbar">
+                <Button
+                    className="toolbar-end"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => setCreateOpen(true)}
+                >
                     新建角色
                 </Button>
             </div>
+            <div className="panel panel-pad">
             <Table
                 rowKey="id"
                 loading={isLoading}
@@ -110,6 +115,7 @@ export function RolesPage() {
                 pagination={false}
                 scroll={{ x: 800 }}
             />
+            </div>
             <CreateRoleModal open={createOpen} onClose={() => setCreateOpen(false)} />
             <EditRoleModal target={editTarget} onClose={() => setEditTarget(null)} />
         </div>

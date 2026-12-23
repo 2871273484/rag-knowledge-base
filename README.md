@@ -1,13 +1,13 @@
-# rag-knowledge-base
+# 企业级RAG知识库
 
-企业级 RAG 知识库：JWT 登录与 RBAC 权限标签 → Celery 异步入库 / 增量重建 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 语义缓存 → 流式问答 → 答案校验 → 滑动窗口限流 → **离线评测 / Bad Case 归因** → **MCP 工具**。  
+仓库名 `rag-knowledge-base`。面向企业内部文档的 RAG 知识库：JWT 登录与 RBAC 权限标签 → Celery 异步入库 / 增量重建 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 语义缓存 → 流式问答 → 答案校验 → 滑动窗口限流 → **离线评测 / Bad Case 归因** → **MCP 工具**。  
 前端 React，后端 FastAPI + LangGraph，数据库 PostgreSQL 16（pgvector + zhparser），Redis Stack 承担缓存、限流和任务队列，可选 LangSmith 全链路 Trace。
 
 ## 技术栈
 
 | 层级 | 技术 |
 | --- | --- |
-| 前端 | React 19、TypeScript、Vite 8、Ant Design 6、TanStack Query、React Router |
+| 前端 | React 19、TypeScript、Vite 8、Ant Design 6、TanStack Query、React Router、Zustand、Iconify |
 | 后端 | FastAPI、Uvicorn、SQLAlchemy 2（asyncio）、Alembic、LangGraph、LangChain |
 | 评测 | RAGAS（faithfulness / answer_relevancy / context_precision / context_recall） |
 | 数据库 | PostgreSQL 16 + pgvector + zhparser（Docker Compose） |
@@ -102,11 +102,14 @@ rag-knowledge-base/
 │   └── pyproject.toml
 └── frontend/
     ├── src/
+    │   ├── layouts/             # BasicLayout：顶栏导航、主题色点
     │   ├── pages/               # Login / Home / Documents / Chat / Users / Roles / Evaluation*
-    │   ├── components/          # RequireAuth、RequireAdmin、PermissionTagsField、
-    │   │                        # CitationList、AgentSteps、QueryRoute、TraceIdPanel…
+    │   ├── components/          # RequireAuth、RequireAdmin、ThemeDots、AppIcon、
+    │   │                        # PermissionTagsField、CitationList、AgentSteps、QueryRoute、TraceIdPanel…
     │   ├── api/                 # auth、users、roles、SSE chatStream、evaluation、queryKeys
-    │   ├── stores/              # authStore（token + user 持久化）
+    │   ├── stores/              # authStore（token + user）、themeStore
+    │   ├── theme/               # 暖粉 / 薄荷绿 / 湖蓝
+    │   ├── styles/              # app.css
     │   └── client/              # openapi-ts 生成代码
     └── vite.config.ts           # /api → :8000
 ```
@@ -226,18 +229,20 @@ npm run gen:api
 npm run dev
 ```
 
-打开 http://localhost:5173/ → 未登录会跳到 `/login`。
+打开 http://localhost:5173/ → 未登录会跳到 `/login`。页面标题和顶栏品牌都是「企业级RAG知识库」。
+
+顶栏导航用四字名称：首页概览、文档管理、知识问答；管理员另外看到评测分析、用户管理、角色管理。右上角色点可切换暖粉、薄荷绿、湖蓝，选择记在 `localStorage` 的 `rag-kb.theme`，默认暖粉。登录页也能换色。
 
 | 路径 | 说明 |
 | --- | --- |
 | `/login` | 登录 |
-| `/` | 健康看板 |
-| `/documents` | 文档管理（管理员可上传 / 删改标签） |
+| `/` | 首页概览：链路状态、最近入库。列表铺满剩余高度，行内菜单可查看、下载；管理员可删除，失败文档可重新解析 |
+| `/documents` | 文档管理（管理员可上传 / 删改标签；上传按钮在工具栏右侧） |
 | `/documents/:id` | 文档详情 / 分块 / 预览 / 上传新版本 |
 | `/chat` | 知识问答（会话按用户隔离） |
 | `/users` | 用户管理（**仅管理员**） |
 | `/roles` | 角色管理（**仅管理员**） |
-| `/evaluation` | 评测分析（**仅管理员**） |
+| `/evaluation` | 评测分析（**仅管理员**；新建评测在右侧） |
 | `/evaluation/runs/:id` | 评测详情 |
 
 建议先用 `admin` 登录，在「角色管理」建业务角色（如 `hr`，标签 `hr`），在「用户管理」新建普通用户并赋 `user` / 业务角色，再用该账号验证文档可见范围。

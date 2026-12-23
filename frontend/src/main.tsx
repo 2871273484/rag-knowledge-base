@@ -1,35 +1,20 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import {App as AntdApp, ConfigProvider} from 'antd'
-import zhCN from 'antd/locale/zh_CN'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider } from 'react-router-dom'
-import { router } from '@/routes'
+import { AppProviders } from '@/components/AppProviders'
 import 'antd/dist/reset.css'
+import '@/styles/app.css'
 import '@/api/client'
 import { useAuthStore } from '@/stores/authStore'
+import { useThemeStore } from '@/stores/themeStore'
+
 useAuthStore.getState().hydrate()
-const queryClient = new QueryClient({
-    defaultOptions: {
-        queries: {
-            retry: 1,
-            staleTime: 30_000,
-            refetchOnWindowFocus: false,
-        },
-    },
-})
+useThemeStore.getState().hydrate()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('root element not found')
 
 createRoot(root).render(
     <StrictMode>
-        <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: '#1677ff' } }}>
-            <AntdApp>
-                <QueryClientProvider client={queryClient}>
-                    <RouterProvider router={router} />
-                </QueryClientProvider>
-            </AntdApp>
-        </ConfigProvider>
-    </StrictMode>
+        <AppProviders />
+    </StrictMode>,
 )

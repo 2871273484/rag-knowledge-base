@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { App as AntdApp, Avatar, Dropdown, Space, Tag, Typography } from 'antd'
-import { LogoutOutlined, UserOutlined } from '@ant-design/icons'
+import { App as AntdApp, Dropdown } from 'antd'
 import { useNavigate } from 'react-router-dom'
+import { AppIcon } from '@/components/AppIcon'
 import { useAuthStore } from '@/stores/authStore'
 
 export function UserMenu() {
@@ -26,7 +26,7 @@ export function UserMenu() {
                 items: [
                     {
                         key: 'logout',
-                        icon: <LogoutOutlined />,
+                        icon: <AppIcon icon="solar:logout-2-linear" size={16} />,
                         label: '退出登录',
                         onClick: handleLogout,
                     },
@@ -34,11 +34,12 @@ export function UserMenu() {
             }}
             placement="bottomRight"
         >
-            <Space style={{ cursor: 'pointer' }}>
-                <Avatar size="small" icon={<UserOutlined />} />
-                <Typography.Text>{user.displayName}</Typography.Text>
-                {user.isAdmin ? <Tag color="gold">管理员</Tag> : <Tag>用户</Tag>}
-            </Space>
+            <div className="user-chip">
+                <span className="brand-mark" style={{ width: 28, height: 28, borderRadius: 10 }}>
+                    <AppIcon icon="solar:user-linear" size={15} />
+                </span>
+                <span>{user.displayName}</span>
+            </div>
         </Dropdown>
     )
 }

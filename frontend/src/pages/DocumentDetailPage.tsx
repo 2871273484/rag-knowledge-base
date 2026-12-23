@@ -64,7 +64,7 @@ import remarkGfm from 'remark-gfm'
 import { gfmComponents } from '@/components/markdownComponents'
 
 
-const { Title, Text, Paragraph } = Typography
+const { Text, Paragraph } = Typography
 
 const CHUNK_PAGE_SIZE = 20
 
@@ -450,7 +450,7 @@ export function DocumentDetailPage() {
     const previewUrl = useMemo(() => buildDocumentFileUrl(id, { download: false }), [id])
     const downloadUrl = useMemo(() => buildDocumentFileUrl(id, { download: true }), [id])
 
-    if (docQuery.isLoading) return <Skeleton active />
+    if (docQuery.isLoading) return <div className="panel panel-pad"><Skeleton active /></div>
     if (!doc) return null
 
     const canDelete = DELETABLE_STATUSES.has(doc.status)
@@ -460,9 +460,10 @@ export function DocumentDetailPage() {
 
     return (
         <div>
+            <div className="panel panel-pad">
             <Space style={{ marginBottom: 16 }} wrap>
                 <Link to="/documents">
-                    <Button icon={<ArrowLeftOutlined />}>返回文档列表</Button>
+                    <Button icon={<ArrowLeftOutlined />}>返回列表</Button>
                 </Link>
                 <Button icon={<DownloadOutlined />} href={downloadUrl} target="_blank" rel="noreferrer">
                     下载
@@ -532,7 +533,10 @@ export function DocumentDetailPage() {
                 ) : null}
             </Space>
 
-            <Title level={3} style={{ marginBottom: 16 }}>{doc.name}</Title>
+            <h2 className="detail-title">{doc.name}</h2>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+                {doc.mime_type}
+            </Text>
 
             {doc.status === 'failed' && doc.error_message ? (
                 <Alert
@@ -628,6 +632,7 @@ export function DocumentDetailPage() {
                     </Form.Item>
                 </Form>
             </Modal>
+            </div>
         </div>
     )
 }

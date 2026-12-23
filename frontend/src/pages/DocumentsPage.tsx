@@ -10,7 +10,6 @@ import {
     Table,
     Tag,
     Tooltip,
-    Typography,
     Upload,
     message,
 } from 'antd'
@@ -37,8 +36,6 @@ import {
 } from '@/utils/documentStatus'
 import { PermissionTagsField } from '@/components/PermissionTagsField'
 import { useAuthStore } from '@/stores/authStore'
-
-const { Title, Paragraph } = Typography
 
 const ACCEPTED = '.pdf,.docx,.md,.markdown,.html,.htm'
 
@@ -212,6 +209,7 @@ export function DocumentsPage() {
         {
             title: '文档名',
             dataIndex: 'name',
+            width: 240,
             ellipsis: true,
             render: (name: string, record) => (
                 <Link to={`/documents/${record.id}`}>{name}</Link>
@@ -318,22 +316,7 @@ export function DocumentsPage() {
 
     return (
         <div>
-            <Title level={3}>文档管理</Title>
-            <Paragraph type="secondary">
-                支持 PDF、DOCX、Markdown、HTML。上传后后台异步完成解析、切分、向量化与入库，状态会自动刷新。
-            </Paragraph>
-
-            <Space style={{ marginBottom: 16 }} wrap>
-                {isAdmin ? (
-                    <Button
-                        type="primary"
-                        icon={<PlusOutlined />}
-                        onClick={() => setUploadOpen(true)}
-                    >
-                        上传文档
-                    </Button>
-                ) : null}
-
+            <div className="toolbar">
                 <Button
                     icon={<ReloadOutlined />}
                     onClick={() => listQuery.refetch()}
@@ -351,8 +334,19 @@ export function DocumentsPage() {
                     options={STATUS_OPTIONS}
                     style={{ width: 140 }}
                 />
-            </Space>
+                {isAdmin ? (
+                    <Button
+                        className="toolbar-end"
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        onClick={() => setUploadOpen(true)}
+                    >
+                        上传文档
+                    </Button>
+                ) : null}
+            </div>
 
+            <div className="panel panel-pad">
             <Table<DocumentRead>
                 rowKey="id"
                 loading={listQuery.isLoading}
@@ -368,7 +362,9 @@ export function DocumentsPage() {
                         setPageSize(nextSize)
                     },
                 }}
+                scroll={{ x: 1100 }}
             />
+            </div>
 
             <UploadModal
                 open={uploadOpen}

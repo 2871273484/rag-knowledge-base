@@ -112,12 +112,17 @@ export function UsersPage() {
 
     return (
         <div>
-            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-                <h2 style={{ margin: 0 }}>用户管理</h2>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+            <div className="toolbar">
+                <Button
+                    className="toolbar-end"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => setCreateOpen(true)}
+                >
                     新建用户
                 </Button>
             </div>
+            <div className="panel panel-pad">
             <Table
                 rowKey="id"
                 loading={isLoading}
@@ -132,6 +137,7 @@ export function UsersPage() {
                 }}
                 scroll={{ x: 900 }}
             />
+            </div>
             <CreateUserModal open={createOpen} onClose={() => setCreateOpen(false)} />
             <EditUserModal target={editTarget} onClose={() => setEditTarget(null)} />
         </div>

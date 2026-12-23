@@ -1,9 +1,10 @@
 import { Button, List, Popconfirm, Spin, Tooltip, Typography, message } from 'antd'
-import { DeleteOutlined, MessageOutlined, PlusOutlined } from '@ant-design/icons'
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { conversationsQueryKey } from '@/api/queryKeys'
 import { deleteConversation, listConversations } from '@/client/sdk.gen'
 import type { ConversationListItem } from '@/client/types.gen'
+import { AppIcon } from '@/components/AppIcon'
 
 const { Text } = Typography
 
@@ -52,7 +53,7 @@ export function ConversationSidebar({
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            <div style={{ padding: 12, borderBottom: '1px solid #f0f0f0' }}>
+            <div className="chat-sidebar-head">
                 <Button
                     type="primary"
                     icon={<PlusOutlined />}
@@ -110,14 +111,7 @@ function ConversationItem({
                           }: ConversationItemProps) {
     return (
         <List.Item
-            style={{
-                cursor: 'pointer',
-                background: isActive ? '#e6f4ff' : 'transparent',
-                padding: '8px 12px',
-                borderRadius: 4,
-                margin: '2px 8px',
-                border: 'none',
-            }}
+            className={`conv-item${isActive ? ' active' : ''}`}
             onClick={onSelect}
             actions={[
                 <Popconfirm
@@ -147,14 +141,13 @@ function ConversationItem({
             ]}
         >
             <List.Item.Meta
-                avatar={<MessageOutlined style={{ color: isActive ? '#1677ff' : '#999' }} />}
+                avatar={<AppIcon icon="solar:chat-round-linear" size={16} />}
                 title={
                     <Text
                         ellipsis={{ tooltip: item.title }}
                         style={{
                             fontSize: 13,
                             fontWeight: isActive ? 600 : 400,
-                            color: isActive ? '#1677ff' : undefined,
                         }}
                     >
                         {item.title}

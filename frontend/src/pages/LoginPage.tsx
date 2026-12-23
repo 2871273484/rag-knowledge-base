@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { App as AntdApp, Button, Card, Form, Input, Typography } from 'antd'
-import { LockOutlined, UserOutlined } from '@ant-design/icons'
+import { App as AntdApp, Button, Form, Input } from 'antd'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { login } from '@/api/auth'
+import { AppIcon } from '@/components/AppIcon'
+import { ThemeDots } from '@/components/ThemeDots'
 import { useAuthStore } from '@/stores/authStore'
 
 interface LoginFormValues {
@@ -32,46 +33,63 @@ export function LoginPage() {
     }
 
     return (
-        <div
-            style={{
-                minHeight: '100vh',
-                display: 'grid',
-                placeItems: 'center',
-                background: 'linear-gradient(135deg, #f5f7fb 0%, #e6efff 100%)',
-                padding: 24,
-            }}
-        >
-            <Card style={{ width: 360 }} variant="borderless">
-                <Typography.Title level={3} style={{ textAlign: 'center', marginBottom: 24 }}>
-                    RAG 知识库
-                </Typography.Title>
-                <Form<LoginFormValues>
-                    layout="vertical"
-                    onFinish={onFinish}
-                    initialValues={{ username: '', password: '' }}
-                    autoComplete="off"
-                >
-                    <Form.Item name="username" label="用户名"
-                               rules={[{ required: true, message: '请输入用户名' }]}>
-                        <Input prefix={<UserOutlined />} placeholder="用户名" autoFocus />
-                    </Form.Item>
-                    <Form.Item name="password" label="密码"
-                               rules={[{ required: true, message: '请输入密码' }]}>
-                        <Input.Password prefix={<LockOutlined />} placeholder="密码" />
-                    </Form.Item>
-                    <Form.Item style={{ marginBottom: 8 }}>
-                        <Button type="primary" htmlType="submit" loading={submitting} block>
-                            登录
-                        </Button>
-                    </Form.Item>
-                </Form>
-                <Typography.Paragraph
-                    type="secondary"
-                    style={{ marginTop: 8, marginBottom: 0, fontSize: 12, textAlign: 'center' }}
-                >
-                    首次部署默认账号 admin / admin，登录后请尽快修改
-                </Typography.Paragraph>
-            </Card>
+        <div className="login-shell">
+            <div className="login-theme">
+                <ThemeDots />
+            </div>
+            <section className="login-hero">
+                <div>
+                    <div className="page-kicker login-kicker">
+                        企业级RAG知识库
+                    </div>
+                    <h1>
+                        把问题，
+                        <br />
+                        交给知识库。
+                    </h1>
+                    <p>文档先入库。提问后，答案带着出处回来。</p>
+                </div>
+                <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 13 }}>先登录，再提问。</div>
+            </section>
+            <section className="login-panel">
+                <div className="panel login-card">
+                    <h2>进来坐会儿</h2>
+                    <p className="page-hint">默认账号 admin / admin</p>
+                    <Form<LoginFormValues>
+                        layout="vertical"
+                        onFinish={onFinish}
+                        initialValues={{ username: '', password: '' }}
+                        autoComplete="off"
+                    >
+                        <Form.Item
+                            name="username"
+                            label="用户名"
+                            rules={[{ required: true, message: '请输入用户名' }]}
+                        >
+                            <Input
+                                prefix={<AppIcon icon="solar:user-linear" size={16} />}
+                                placeholder="用户名"
+                                autoFocus
+                            />
+                        </Form.Item>
+                        <Form.Item
+                            name="password"
+                            label="密码"
+                            rules={[{ required: true, message: '请输入密码' }]}
+                        >
+                            <Input.Password
+                                prefix={<AppIcon icon="solar:lock-linear" size={16} />}
+                                placeholder="密码"
+                            />
+                        </Form.Item>
+                        <Form.Item style={{ marginBottom: 8 }}>
+                            <Button type="primary" htmlType="submit" loading={submitting} block>
+                                登录
+                            </Button>
+                        </Form.Item>
+                    </Form>
+                </div>
+            </section>
         </div>
     )
 }

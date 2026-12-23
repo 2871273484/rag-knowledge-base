@@ -87,12 +87,17 @@ export function EvaluationListPage() {
 
     return (
         <div>
-            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-                <h2 style={{ margin: 0 }}>评测分析</h2>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+            <div className="toolbar">
+                <Button
+                    className="toolbar-end"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => setModalOpen(true)}
+                >
                     新建评测
                 </Button>
             </div>
+            <div className="panel panel-pad">
             <Table
                 rowKey="id"
                 loading={isLoading}
@@ -107,6 +112,7 @@ export function EvaluationListPage() {
                 }}
                 scroll={{ x: 1400 }}
             />
+            </div>
             <CreateRunModal open={modalOpen} onClose={() => setModalOpen(false)} />
         </div>
     )

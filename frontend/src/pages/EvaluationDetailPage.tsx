@@ -135,19 +135,20 @@ export function EvaluationDetailPage() {
 
   return (
     <div>
+      <div className="panel panel-pad">
       <Space style={{ marginBottom: 16 }} wrap>
         <Link to="/evaluation">
           <Button icon={<ArrowLeftOutlined />}>返回列表</Button>
         </Link>
-        <h2 style={{ margin: 0 }}>{run?.name ?? '加载中...'}</h2>
-        {run && (
+        <h2 className="detail-title">{run?.name ?? '评测详情'}</h2>
+        {run ? (
           <Text type="secondary">
-            评测集 {run.dataset_name}（{run.dataset_size} 条）· 状态 {run.status}
+            {run.dataset_name} · {run.dataset_size} 条 · {run.status}
             {run.status === 'running'
-              ? ` · 进度 ${run.progress_completed}/${run.progress_total}`
+              ? ` · ${run.progress_completed}/${run.progress_total}`
               : ''}
           </Text>
-        )}
+        ) : null}
       </Space>
 
       {run?.status === 'failed' && (
@@ -282,6 +283,7 @@ export function EvaluationDetailPage() {
         item={activeItem}
         onClose={() => setActiveItem(null)}
       />
+      </div>
     </div>
   )
 }

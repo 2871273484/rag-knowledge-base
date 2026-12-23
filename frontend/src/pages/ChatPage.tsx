@@ -12,11 +12,6 @@ import {
     Typography,
     message as antdMessage,
 } from 'antd'
-import {
-    RobotOutlined,
-    SendOutlined,
-    UserOutlined,
-} from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -29,6 +24,8 @@ import { AgentStepsPanel } from '@/components/AgentStepsPanel'
 import { ConversationSidebar } from '@/components/ConversationSidebar'
 import { QueryRoutePanel } from '@/components/QueryRoutePanel'
 import { formatApiError } from '@/utils/errors'
+import { TraceIdPanel } from '@/components/TraceIdPanel'
+import { AppIcon } from '@/components/AppIcon'
 import type {
     AgentStep,
     CitationRead,
@@ -46,8 +43,6 @@ const REFUSAL_ANSWER = '抱歉，知识库中没有找到与该问题相关的�
 const CITATION_HASH_PREFIX = '#cite-'
 
 type AssistantStatus = 'streaming' | 'done' | 'error'
-
-import { TraceIdPanel } from '@/components/TraceIdPanel'
 
 interface UiMessage {
     id: string
@@ -326,19 +321,12 @@ export function ChatPage() {
     }
 
     return (
-        <Layout
-            style={{
-                height: 'calc(100vh - 112px)',
-                background: '#fff',
-                borderRadius: 8,
-                overflow: 'hidden',
-                border: '1px solid #f0f0f0',
-            }}
-        >
+        <div className="chat-page">
+        <Layout className="panel chat-shell">
             <Sider
                 width={260}
                 theme="light"
-                style={{ borderRight: '1px solid #f0f0f0', background: '#fafafa' }}
+                style={{ borderRight: '1px solid rgba(27,24,32,0.08)' }}
             >
                 <ConversationSidebar
                     currentId={conversationId}
@@ -348,7 +336,7 @@ export function ChatPage() {
                     isCreating={createMutation.isPending}
                 />
             </Sider>
-            <Content style={{ display: 'flex', flexDirection: 'column' }}>
+            <Content className="chat-main" style={{ display: 'flex', flexDirection: 'column' }}>
                 <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: 24 }}>
                     {historyQuery.isLoading ? (
                         <Spin />
@@ -358,26 +346,18 @@ export function ChatPage() {
                         allMessages.map((msg) => <MessageBubble key={msg.id} message={msg} />)
                     )}
                 </div>
-                <div
-                    style={{
-                        padding: 12,
-                        borderTop: '1px solid #f0f0f0',
-                        display: 'flex',
-                        gap: 8,
-                        background: '#fafafa',
-                    }}
-                >
+                <div className="composer">
                     <TextArea
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onKeyDown={handleKeyDown}
-                        placeholder="输入你的问题，按 Enter 发送，Shift+Enter 换行"
+                        placeholder="输入问题，Enter 发送"
                         autoSize={{ minRows: 2, maxRows: 6 }}
                         disabled={!conversationId || isStreaming}
                     />
                     <Button
                         type="primary"
-                        icon={<SendOutlined />}
+                        icon={<AppIcon icon="solar:plain-linear" size={16} />}
                         onClick={handleSend}
                         loading={isStreaming}
                         disabled={!conversationId || !draft.trim()}
@@ -387,6 +367,7 @@ export function ChatPage() {
                 </div>
             </Content>
         </Layout>
+        </div>
     )
 }
 
@@ -492,18 +473,16 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             }}
         >
             <Avatar
-                icon={isUser ? <UserOutlined /> : <RobotOutlined />}
-                style={{ background: isUser ? '#1677ff' : '#52c41a', flexShrink: 0 }}
+                icon={
+                    <AppIcon
+                        icon={isUser ? 'solar:user-linear' : 'solar:magic-stick-3-linear'}
+                        size={16}
+                    />
+                }
+                style={{ background: isUser ? 'var(--accent-deep)' : '#1c1c20', flexShrink: 0 }}
             />
 
-            <div
-                style={{
-                    maxWidth: '78%',
-                    background: isUser ? '#e6f4ff' : '#f6f6f6',
-                    padding: '12px 16px',
-                    borderRadius: 8,
-                }}
-            >
+            <div className={isUser ? 'msg-user' : 'msg-assistant'}>
                 {message.error ? (
                     <Alert type="error" message={message.error} style={{ marginBottom: 8 }} />
                 ) : null}
