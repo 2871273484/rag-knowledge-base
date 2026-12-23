@@ -9,7 +9,7 @@ from app.db.models import DocumentChunk, DocumentStatus
 from app.db.repositories.chunk_repo import DocumentChunkRepository
 from app.db.repositories.document_repo import DocumentRepository
 from app.db.repositories.ingestion_task_repo import IngestionTaskRepository
-from app.db.session import AsyncSessionLocal
+from app.db.session import WorkerSessionLocal
 from app.ingestion import embedder, parser, splitter
 from app.storage.file_service import get_file_service
 
@@ -23,14 +23,14 @@ async def _set_status(
     error_message: str | None = None,
 ) -> None:
     """状态变更独立事务：避免长事务、保证前端轮询能立即看到中间态。"""
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = DocumentRepository(session)
         await repo.update_status(document_id, status, error_message=error_message)
         await session.commit()
 
 
 async def _mark_task(task_id: UUID, *, running: bool = False) -> None:
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = IngestionTaskRepository(session)
         if running:
             await repo.mark_running(task_id)
@@ -38,28 +38,28 @@ async def _mark_task(task_id: UUID, *, running: bool = False) -> None:
 
 
 async def _mark_task_failed(task_id: UUID, error_message: str) -> None:
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = IngestionTaskRepository(session)
         await repo.mark_failed(task_id, error_message)
         await session.commit()
 
 
 async def _mark_task_success(task_id: UUID) -> None:
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = IngestionTaskRepository(session)
         await repo.mark_success(task_id)
         await session.commit()
 
 
 async def _set_task_total(task_id: UUID, total: int) -> None:
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = IngestionTaskRepository(session)
         await repo.set_progress_total(task_id, total)
         await session.commit()
 
 
 async def _increment_task_progress(task_id: UUID, delta: int) -> None:
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         repo = IngestionTaskRepository(session)
         await repo.increment_progress(task_id, delta)
         await session.commit()
@@ -122,10 +122,10 @@ def _has_duplicate_hash(chunks: list[LangChainDocument]) -> bool:
 async def _run_ingest(document_id: UUID, task_id: UUID) -> None:
     """首次入库：全量解析 → 切分 → embedding → 写库。"""
     logger.info("ingest start: document_id=%s task_id=%s", document_id, task_id)
-    await _mark_task(task_id, running=True)
 
     try:
-        async with AsyncSessionLocal() as session:
+        await _mark_task(task_id, running=True)
+        async with WorkerSessionLocal() as session:
             document = await DocumentRepository(session).get_by_id(document_id)
             if document is None:
                 logger.warning("document not found, skip ingest: %s", document_id)
@@ -149,7 +149,7 @@ async def _run_ingest(document_id: UUID, task_id: UUID) -> None:
             task_id,
         )
 
-        async with AsyncSessionLocal() as session:
+        async with WorkerSessionLocal() as session:
             chunk_repo = DocumentChunkRepository(session)
             await chunk_repo.bulk_add(
                 [
@@ -165,8 +165,11 @@ async def _run_ingest(document_id: UUID, task_id: UUID) -> None:
     except Exception as exc:
         logger.exception("ingest failed: document_id=%s", document_id)
         message = str(exc).strip() or exc.__class__.__name__
-        await _set_status(document_id, DocumentStatus.FAILED, error_message=message[:500])
-        await _mark_task_failed(task_id, message[:500])
+        try:
+            await _set_status(document_id, DocumentStatus.FAILED, error_message=message[:500])
+            await _mark_task_failed(task_id, message[:500])
+        except Exception:
+            logger.exception("failed to persist ingest failure: document_id=%s", document_id)
 
 
 async def _run_full_rebuild(
@@ -180,7 +183,7 @@ async def _run_full_rebuild(
         [c.page_content for c in new_chunks],
         task_id,
     )
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         chunk_repo = DocumentChunkRepository(session)
         await chunk_repo.delete_by_document(document_id)
         await chunk_repo.bulk_add(
@@ -227,7 +230,7 @@ async def _run_incremental(
         task_id,
     )
 
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         chunk_repo = DocumentChunkRepository(session)
         await chunk_repo.delete_by_ids(to_delete_ids)
 
@@ -259,10 +262,10 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
     - 全删全插作为 hash 冲突场景的兜底
     """
     logger.info("reindex start: document_id=%s task_id=%s", document_id, task_id)
-    await _mark_task(task_id, running=True)
 
     try:
-        async with AsyncSessionLocal() as session:
+        await _mark_task(task_id, running=True)
+        async with WorkerSessionLocal() as session:
             document = await DocumentRepository(session).get_by_id(document_id)
             if document is None:
                 logger.warning("document not found, skip reindex: %s", document_id)
@@ -280,7 +283,7 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
         if not new_chunks:
             raise ValueError("切分后没有任何 chunk，请检查文档内容")
 
-        async with AsyncSessionLocal() as session:
+        async with WorkerSessionLocal() as session:
             loaded = await DocumentChunkRepository(session).list_all_by_document(
                 document_id
             )
@@ -295,7 +298,7 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
         else:
             await _run_incremental(document_id, task_id, old_chunks, new_chunks)
 
-        async with AsyncSessionLocal() as session:
+        async with WorkerSessionLocal() as session:
             doc_repo = DocumentRepository(session)
             doc = await doc_repo.get_by_id(document_id)
             if doc is not None:
@@ -307,8 +310,11 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
     except Exception as exc:
         logger.exception("reindex failed: document_id=%s", document_id)
         message = str(exc).strip() or exc.__class__.__name__
-        await _set_status(document_id, DocumentStatus.FAILED, error_message=message[:500])
-        await _mark_task_failed(task_id, message[:500])
+        try:
+            await _set_status(document_id, DocumentStatus.FAILED, error_message=message[:500])
+            await _mark_task_failed(task_id, message[:500])
+        except Exception:
+            logger.exception("failed to persist reindex failure: document_id=%s", document_id)
 
 
 def run_ingest_sync(document_id: UUID, task_id: UUID) -> None:
@@ -321,7 +327,7 @@ def run_reindex_sync(document_id: UUID, task_id: UUID) -> None:
 
 async def ingest_document(document_id: UUID) -> None:
     """兼容旧的 BackgroundTasks 入口：没有任务行时仍能跑完整入库。"""
-    async with AsyncSessionLocal() as session:
+    async with WorkerSessionLocal() as session:
         from app.db.models import IngestionTaskType
 
         task = await IngestionTaskRepository(session).create(

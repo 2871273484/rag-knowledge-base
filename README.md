@@ -154,7 +154,8 @@ docker compose exec postgres pg_isready -U rag -d rag_kb
 docker compose exec redis redis-cli ping
 ```
 
-Postgres 默认镜像：`leikooo/postgres-pgvector-zhparser:pg16`（预装 **pgvector + zhparser**，免本地编译）。  
+Postgres 默认镜像：`leikooo/postgres-pgvector-zhparser:pg16`（预装 **pgvector + zhparser**，免本地编译）。库时区为 `Asia/Shanghai`，`created_at` 按东八区显示。  
+
 Redis 使用 `redis/redis-stack-server:7.4.0-v0`（带 RediSearch，语义缓存走 KNN，不用在应用里扫全量 key）。同一个实例分三个库：应用缓存与限流 `db 0`，Celery broker `db 1`，结果 `db 2`。
 
 国内拉镜像慢时，可为 Docker 配置 registry mirrors（如 `docker.1panel.live` / `docker.1ms.run`），或：
