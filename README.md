@@ -1,7 +1,55 @@
 # 企业级RAG知识库
 
-仓库名 `rag-knowledge-base`。面向企业内部文档的 RAG 知识库：JWT 登录与 RBAC 权限标签 → Celery 异步入库 / 增量重建 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 语义缓存 → 流式问答 → 答案校验 → 滑动窗口限流 → **离线评测 / Bad Case 归因** → **MCP 工具**。  
+仓库名 `rag-knowledge-base`。面向企业内部文档的 RAG 知识库：JWT 登录 / 注册与 RBAC 权限标签 → Celery 异步入库 / 增量重建 → 向量/关键词混合检索 → Agentic 检索循环 → Rerank → 语义缓存 → 流式问答 → 答案校验 → 滑动窗口限流 → **离线评测 / Bad Case 归因** → **MCP 工具**。  
 前端 React，后端 FastAPI + LangGraph，数据库 PostgreSQL 16（pgvector + zhparser），Redis Stack 承担缓存、限流和任务队列，可选 LangSmith 全链路 Trace。
+
+## 界面一览
+
+登录页。默认主题是暖粉，右上角色点可切换薄荷绿、湖蓝。没有账号可以去注册。
+
+![登录页](docs/images/login.png)
+
+注册页。新账号默认是普通用户，注册成功后直接进入系统。
+
+![注册页](docs/images/register.png)
+
+首页概览。左侧看服务是否就绪，右侧看后端、数据库和对象存储，下面是最近入库的文档。
+
+![首页概览](docs/images/home.png)
+
+文档管理。上传、筛选状态、查看版本和权限标签。
+
+![文档管理](docs/images/documents.png)
+
+文档切分结果。入库后可以按片段查看正文、字数和内容哈希。
+
+![文档切分结果](docs/images/document-chunks.png)
+
+知识问答。流式回答会带校验状态、引用来源和检索方式。
+
+![知识问答](docs/images/chat.png)
+
+评测详情。一次 smoke 评测会给出 RAGAS 四项指标、引用命中率和每条 case 的结果。
+
+![评测详情](docs/images/evaluation-detail.png)
+
+用户管理。管理员可以新建用户、分配角色。
+
+![用户管理](docs/images/users.png)
+
+## 问答链路
+
+```mermaid
+flowchart LR
+    A[登录与权限标签] --> B[提问]
+    B --> C[Query 路由]
+    C --> D[混合检索]
+    D --> E[Agent 补检索]
+    E --> F[Rerank]
+    F --> G[流式生成]
+    G --> H[引用校验]
+    H --> I[返回答案与出处]
+```
 
 ## 技术栈
 
@@ -23,6 +71,7 @@
 ## 能力概览
 
 - **登录鉴权**：JWT Bearer；首启自动 seed 默认管理员与内置角色（`admin` / `user`）
+- **用户注册**：公开注册，默认挂 `user` 角色，成功后直接发 token；用户名冲突返回 409
 - **用户与角色（管理员）**：用户 CRUD、重置密码、分配角色；角色 CRUD、权限标签；内置角色不可删
 - **文档权限标签**：上传时可设 `permission_tags`；空 / 不传视为公开；检索与列表按用户有效标签过滤（`admin` 持 `*` 通配）
 - **文档管理**：上传（Markdown / PDF / DOCX / HTML）、Docling 解析切分、Embedding 入库、详情与分块浏览、预览/下载、删除/重试（上传/删除/改标签为管理员）
@@ -81,6 +130,7 @@ normalize_query → route_query → plan_retrieval ⇄ retrieve → observe_cont
 ```text
 rag-knowledge-base/
 ├── .env.example                 # 根目录 .env 模板（后端从这里读）
+├── docs/images/                 # README 界面截图
 ├── docker-compose.yml           # Postgres（pgvector + zhparser）与 Redis Stack
 ├── postgres.Dockerfile          # 可选：本地编译 zhparser
 ├── backend/
@@ -229,13 +279,14 @@ npm run gen:api
 npm run dev
 ```
 
-打开 http://localhost:5173/ → 未登录会跳到 `/login`。页面标题和顶栏品牌都是「企业级RAG知识库」。
+打开 http://localhost:5173/ → 未登录会跳到 `/login`。没有账号可走 `/register`。页面标题和顶栏品牌都是「企业级RAG知识库」。登录后的页面见上方「界面一览」。
 
 顶栏导航用四字名称：首页概览、文档管理、知识问答；管理员另外看到评测分析、用户管理、角色管理。右上角色点可切换暖粉、薄荷绿、湖蓝，选择记在 `localStorage` 的 `rag-kb.theme`，默认暖粉。登录页也能换色。
 
 | 路径 | 说明 |
 | --- | --- |
 | `/login` | 登录 |
+| `/register` | 注册。默认普通用户，成功后直接登录 |
 | `/` | 首页概览：链路状态、最近入库。列表铺满剩余高度，行内菜单可查看、下载；管理员可删除，失败文档可重新解析 |
 | `/documents` | 文档管理（管理员可上传 / 删改标签；上传按钮在工具栏右侧） |
 | `/documents/:id` | 文档详情 / 分块 / 预览 / 上传新版本 |
@@ -385,7 +436,7 @@ docker compose down
 
 ## API 一览
 
-除健康检查外，业务接口均需 `Authorization: Bearer <token>`（文件预览也可 `?token=`，供 iframe 使用）。
+除健康检查、登录、注册外，业务接口均需 `Authorization: Bearer <token>`（文件预览也可 `?token=`，供 iframe 使用）。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -393,6 +444,7 @@ docker compose down
 | `GET` | `/api/health/db` | 数据库 `SELECT 1` |
 | `GET` | `/api/health/cos` | COS `head_bucket` |
 | `POST` | `/api/auth/login` | 登录，返回 token + 用户 + 有效权限标签 |
+| `POST` | `/api/auth/register` | 公开注册，默认 `user` 角色，成功后直接返回登录态 |
 | `GET` | `/api/auth/me` | 当前用户与合并后的 `permission_tags` / `is_admin` |
 | `GET/POST` | `/api/users` | 用户列表 / 创建（**管理员**） |
 | `PATCH/DELETE` | `/api/users/{id}` | 更新（含重置密码）/ 删除（**管理员**；不可删自己） |

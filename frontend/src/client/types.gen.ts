@@ -58,6 +58,18 @@ export type AssignRolesRequest = {
 };
 
 /**
+ * Body_reindexDocument
+ */
+export type BodyReindexDocument = {
+    /**
+     * File
+     *
+     * 新版本文件（MIME 必须与原文档一致）
+     */
+    file: Blob | File;
+};
+
+/**
  * Body_uploadDocument
  */
 export type BodyUploadDocument = {
@@ -405,19 +417,6 @@ export type DocumentPermissionTagsUpdate = {
 /**
  * DocumentRead
  */
-export type IngestionTaskRead = {
-    id: string;
-    task_type: 'ingest' | 'reindex';
-    status: 'pending' | 'running' | 'success' | 'failed';
-    retry_count: number;
-    error_message?: string | null;
-    progress_total: number;
-    progress_done: number;
-    started_at?: string | null;
-    finished_at?: string | null;
-    created_at: string;
-};
-
 export type DocumentRead = {
     /**
      * Id
@@ -449,13 +448,8 @@ export type DocumentRead = {
     error_message?: string | null;
     /**
      * Version
-     *
-     * 每次 reindex 成功 +1
      */
     version?: number;
-    /**
-     * Latest Task
-     */
     latest_task?: IngestionTaskRead | null;
     /**
      * Permission Tags
@@ -887,6 +881,54 @@ export type HealthStatus = {
 };
 
 /**
+ * IngestionTaskRead
+ *
+ * 单条入库任务快照（详情页「最近一次任务」卡片用）。
+ */
+export type IngestionTaskRead = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Task Type
+     */
+    task_type: 'ingest' | 'reindex';
+    /**
+     * Status
+     */
+    status: 'pending' | 'running' | 'success' | 'failed';
+    /**
+     * Retry Count
+     */
+    retry_count: number;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Progress Total
+     */
+    progress_total: number;
+    /**
+     * Progress Done
+     */
+    progress_done: number;
+    /**
+     * Started At
+     */
+    started_at?: string | null;
+    /**
+     * Finished At
+     */
+    finished_at?: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
  * LoginRequest
  */
 export type LoginRequest = {
@@ -980,8 +1022,6 @@ export type MessageRead = {
     trace_url?: string | null;
     /**
      * Cache Hit
-     *
-     * 语义缓存：true 表示本条 assistant 消息来自缓存命中
      */
     cache_hit?: boolean;
 };
@@ -1012,6 +1052,24 @@ export type QueryRouteRead = {
      * Multi Queries
      */
     multi_queries?: Array<string> | null;
+};
+
+/**
+ * RegisterRequest
+ */
+export type RegisterRequest = {
+    /**
+     * Username
+     */
+    username: string;
+    /**
+     * Password
+     */
+    password: string;
+    /**
+     * Display Name
+     */
+    display_name?: string | null;
 };
 
 /**
@@ -1519,6 +1577,42 @@ export type RetryDocumentResponses = {
 };
 
 export type RetryDocumentResponse = RetryDocumentResponses[keyof RetryDocumentResponses];
+
+export type ReindexDocumentData = {
+    body: BodyReindexDocument;
+    headers?: {
+        /**
+         * Authorization
+         */
+        Authorization?: string | null;
+    };
+    path: {
+        /**
+         * Document Id
+         */
+        document_id: string;
+    };
+    query?: never;
+    url: '/api/documents/{document_id}/reindex';
+};
+
+export type ReindexDocumentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReindexDocumentError = ReindexDocumentErrors[keyof ReindexDocumentErrors];
+
+export type ReindexDocumentResponses = {
+    /**
+     * Successful Response
+     */
+    200: DocumentRead;
+};
+
+export type ReindexDocumentResponse = ReindexDocumentResponses[keyof ReindexDocumentResponses];
 
 export type DownloadDocumentData = {
     body?: never;
@@ -2140,6 +2234,31 @@ export type LoginResponses = {
 };
 
 export type LoginResponse2 = LoginResponses[keyof LoginResponses];
+
+export type RegisterData = {
+    body: RegisterRequest;
+    path?: never;
+    query?: never;
+    url: '/api/auth/register';
+};
+
+export type RegisterErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RegisterError = RegisterErrors[keyof RegisterErrors];
+
+export type RegisterResponses = {
+    /**
+     * Successful Response
+     */
+    201: LoginResponse;
+};
+
+export type RegisterResponse = RegisterResponses[keyof RegisterResponses];
 
 export type GetCurrentUserData = {
     body?: never;

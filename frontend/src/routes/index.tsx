@@ -7,6 +7,7 @@ import { ChatPage } from '@/pages/ChatPage'
 import { EvaluationListPage } from '@/pages/EvaluationListPage'
 import { EvaluationDetailPage } from '@/pages/EvaluationDetailPage'
 import { LoginPage } from '@/pages/LoginPage'
+import { RegisterPage } from '@/pages/RegisterPage'
 import { UsersPage } from '@/pages/UsersPage'
 import { RolesPage } from '@/pages/RolesPage'
 import { RequireAuth } from '@/components/RequireAuth'
@@ -15,6 +16,7 @@ import { RequireAdmin } from '@/components/RequireAdmin'
 export const router = createBrowserRouter([
     // /login 单独路由，不进 BasicLayout / RequireAuth
     { path: '/login', element: <LoginPage /> },
+    { path: '/register', element: <RegisterPage /> },
     {
         path: '/',
         element: <RequireAuth />,

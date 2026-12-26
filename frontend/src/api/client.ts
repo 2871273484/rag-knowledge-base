@@ -23,13 +23,15 @@ let redirectingToLogin = false
 client.interceptors.response.use(async (response) => {
     if (response.status === 401) {
         useAuthStore.getState().logout()
-        if (!redirectingToLogin && window.location.pathname !== '/login') {
+        const path = window.location.pathname
+        const onPublicAuthPage = path === '/login' || path === '/register'
+        if (!redirectingToLogin && !onPublicAuthPage) {
             redirectingToLogin = true
-            const back = window.location.pathname + window.location.search
+            const back = path + window.location.search
             window.location.replace(`/login?back=${encodeURIComponent(back)}`)
         }
-        // 在登录页时展示后端返回的错误（如"用户名或密码错误"）
-        if (window.location.pathname === '/login') {
+        // 登录 / 注册页展示后端返回的错误（如"用户名或密码错误"）
+        if (onPublicAuthPage) {
             message.error(await formatApiError(response))
         }
         return response

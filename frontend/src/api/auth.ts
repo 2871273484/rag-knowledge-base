@@ -1,6 +1,7 @@
 import {
     getCurrentUser as sdkGetCurrentUser,
     login as sdkLogin,
+    register as sdkRegister,
 } from '@/client/sdk.gen'
 import type { LoginResponse, MeResponse, UserRead } from '@/client/types.gen'
 import type { AuthUser } from '@/stores/authStore'
@@ -28,6 +29,25 @@ export async function login(username: string, password: string): Promise<LoginRe
     const { data } = await sdkLogin({ body: { username, password } })
     if (!data) {
         throw new Error('登录失败')
+    }
+    return { token: data.access_token, user: toAuthUser(data) }
+}
+
+export async function register(
+    username: string,
+    password: string,
+    displayName?: string,
+): Promise<LoginResult> {
+    const trimmed = displayName?.trim()
+    const { data } = await sdkRegister({
+        body: {
+            username,
+            password,
+            display_name: trimmed ? trimmed : null,
+        },
+    })
+    if (!data) {
+        throw new Error('注册失败')
     }
     return { token: data.access_token, user: toAuthUser(data) }
 }
